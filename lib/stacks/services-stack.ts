@@ -16,6 +16,12 @@ const LAGUNA_ORGANIZATION_ID = 'bb0cad3e-be13-4bad-9a37-bba9525bfece';
 // uuid5(NAMESPACE_URL, "laguna-escondida/node/<LAGUNA_ORGANIZATION_ID>/cloud"): the
 // cloud id an edge box derives by default (backend config.CloudNodeIDFor).
 const LAGUNA_CLOUD_NODE_ID = '45598059-e12e-530c-86b6-758477c4423d';
+// laguna's public hostname (Cloudflare tunnel → localhost:8080).
+const LAGUNA_PUBLIC_API_URL = 'https://api.laguna-escondida.com';
+// laguna-web's public origin (the -web stack's tunnel).
+const LAGUNA_PUBLIC_APP_URL = 'https://pos.kuentapos.com';
+// Google OAuth client for self-serve signup (backend repo var NEXT_PUBLIC_GOOGLE_CLIENT_ID).
+const LAGUNA_GOOGLE_CLIENT_ID = '2394278032-irsvfupi22nd0mtcn0ae4nc903ccfl4n.apps.googleusercontent.com';
 
 export interface ServicesStackProps extends cdk.StackProps {
   projectName: string;
@@ -222,6 +228,20 @@ export class ServicesStack extends cdk.Stack {
         // each caller; setting it is a boot error), and NODE_ID must be set. It keeps the
         // id Laguna's box derives for the cloud, or the box's sync_state goes stale.
         NODE_ID: LAGUNA_CLOUD_NODE_ID,
+        // Required since v1.2.8: the address edge boxes sync against, handed to each box
+        // as CLOUD_SYNC_URL at enrollment (POST /api/edge/enroll). Boxes keep it, so it is
+        // the tunnel's domain, never an AWS hostname. Host only: clients append /api/sync/...
+        PUBLIC_API_URL: LAGUNA_PUBLIC_API_URL,
+        // Required since v1.2.11: the laguna-web origin (no path). Invitation links
+        // point at it.
+        PUBLIC_APP_URL: LAGUNA_PUBLIC_APP_URL,
+        // Self-serve signup (POST /api/signup/google). 'false' (or unset) makes it 404,
+        // which closes signup without a new image. Signups wait as `pending` until the
+        // operator starts the trial (POST /api/platform/organizations/:id/start-trial).
+        SIGNUP_ENABLED: 'true',
+        // The Google token's audience is checked against this, so it must be the
+        // NEXT_PUBLIC_GOOGLE_CLIENT_ID laguna-web was built with. Public, not a secret.
+        GOOGLE_CLIENT_ID: LAGUNA_GOOGLE_CLIENT_ID,
         // Where laguna POSTs order/reservation events for marketing-app's agent (it
         // serves /backend/events and /backend/notifications; the backend appends the
         // path). Inside the VPC by Cloud Map name: MarketingStack opens the agent's 8080

@@ -204,6 +204,27 @@ describe('ServicesStack — multi-tenant cloud config', () => {
     assert.equal(envOf().NODE_ID, '45598059-e12e-530c-86b6-758477c4423d');
   });
 
+  test('PUBLIC_API_URL is the tunnel domain, host only (v1.2.8+ fatals without it)', () => {
+    // Enrollment hands it to boxes as CLOUD_SYNC_URL and they keep it: must be a domain
+    // we own, with no path (the sync clients append /api/sync/...).
+    assert.equal(envOf().PUBLIC_API_URL, 'https://api.laguna-escondida.com');
+  });
+
+  test('PUBLIC_APP_URL is the web origin, no path (v1.2.11+ fatals without it)', () => {
+    // Invitation links are built on it.
+    assert.equal(envOf().PUBLIC_APP_URL, 'https://pos.kuentapos.com');
+  });
+
+  test('self-serve signup is on, checked against the web image\'s Google client', () => {
+    // 'false' closes POST /api/signup/google (404) without a new image.
+    assert.equal(envOf().SIGNUP_ENABLED, 'true');
+    // Must equal NEXT_PUBLIC_GOOGLE_CLIENT_ID baked into laguna-web: it is the token audience.
+    assert.equal(
+      envOf().GOOGLE_CLIENT_ID,
+      '2394278032-irsvfupi22nd0mtcn0ae4nc903ccfl4n.apps.googleusercontent.com',
+    );
+  });
+
   test('relayed edge telemetry lands in Laguna\'s tenant (required with the forward URL)', () => {
     assert.equal(envOf().TELEMETRY_TENANT_ID, 'bb0cad3e-be13-4bad-9a37-bba9525bfece');
   });
