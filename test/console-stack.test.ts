@@ -122,6 +122,26 @@ describe('ConsoleStack — console-api service', () => {
     assert.ok(!secretNames(app).includes('WEBPUSH_VAPID_PRIVATE_KEY'));
   });
 
+  test('Google sign-in: client id and secret from the app secret, origin as env', () => {
+    const app = container(template, 'app');
+    // The three go together (a partial set is a boot error), and the redirect URI
+    // registered in Google Cloud is exactly <CONSOLE_PUBLIC_URL>/api/auth/google/callback.
+    assert.ok(secretNames(app).includes('CONSOLE_GOOGLE_CLIENT_ID'));
+    assert.ok(secretNames(app).includes('CONSOLE_GOOGLE_CLIENT_SECRET'));
+    assert.ok(!('CONSOLE_GOOGLE_CLIENT_SECRET' in envOf(app)));
+    assert.equal(envOf(app).CONSOLE_PUBLIC_URL, 'https://console.encargadoai.com');
+    // Never a fake issuer in a deployment: the default is Google's.
+    assert.ok(!('CONSOLE_GOOGLE_ISSUER' in envOf(app)));
+  });
+
+  test('consoleGoogle=off drops all three, so the console boots with password sign-in only', () => {
+    const { template: off } = synthConsole({ consoleGoogle: 'off' });
+    const app = container(off, 'app');
+    assert.ok(!secretNames(app).includes('CONSOLE_GOOGLE_CLIENT_ID'));
+    assert.ok(!secretNames(app).includes('CONSOLE_GOOGLE_CLIENT_SECRET'));
+    assert.ok(!('CONSOLE_PUBLIC_URL' in envOf(app)));
+  });
+
   test('throttles sign-in by the client address Cloudflare reports', () => {
     // Every connection arrives from cloudflared on loopback.
     assert.equal(

@@ -27,6 +27,8 @@ export interface ConsoleStackProps extends cdk.StackProps {
 
 /** console-api's login role; holds marketing_console, the app's grant holder. */
 export const MARKETING_CONSOLE_SVC_ROLE = 'marketing_console_svc';
+// The console's public origin (its Cloudflare tunnel hostname), no path.
+const CONSOLE_PUBLIC_URL = 'https://console.encargadoai.com';
 
 /**
  * marketing-app's operations console: console-api, a Go service that serves the
@@ -68,6 +70,10 @@ export class ConsoleStack extends cdk.Stack {
     // by its Cloud Map name. Each call carries the editor's own session, which
     // the agent resolves: no shared secret. Off: no URL, and replying answers 503.
     const agentApiEnabled = ctx('consoleAgentApi') !== 'off';
+    // Google sign-in, sign-up and invitation acceptance (marketing-app >= v0.0.21).
+    // Off: none of the three is set and only password sign-in shows. The client id
+    // and secret must be in the app secret before deploying with it on.
+    const googleEnabled = ctx('consoleGoogle') !== 'off';
     const agentPort = 8080;
     const port = 8090;
 
@@ -75,7 +81,8 @@ export class ConsoleStack extends cdk.Stack {
     // fails to start):
     //   aws secretsmanager create-secret --name <projectName>/console-api/app \
     //     --secret-string '{"DB_PASSWORD":"…","CONSOLE_PROVISION_TOKEN":"…",
-    //       "SECRETS_PUBLIC_KEY":"…","CONSOLE_PUSH_PUBLIC_KEY":"…"}'
+    //       "SECRETS_PUBLIC_KEY":"…","CONSOLE_PUSH_PUBLIC_KEY":"…",
+    //       "CONSOLE_GOOGLE_CLIENT_ID":"…","CONSOLE_GOOGLE_CLIENT_SECRET":"…"}'
     // DB_PASSWORD is marketing_console_svc's — the db-admin task sets the role from it.
     const appSecret = secretsmanager.Secret.fromSecretNameV2(
       this,
@@ -130,6 +137,10 @@ export class ConsoleStack extends cdk.Stack {
         ...(agentApiEnabled
           ? { AGENT_INTERNAL_URL: `http://whatsapp-agent.${namespace.namespaceName}:${agentPort}` }
           : {}),
+        // The origin staff use. Google returns to <it>/api/auth/google/callback (the
+        // OAuth client's redirect URI must match exactly) and invitation links point
+        // at it. Goes together with the Google client id and secret below.
+        ...(googleEnabled ? { CONSOLE_PUBLIC_URL: CONSOLE_PUBLIC_URL } : {}),
       },
       secrets: {
         PGPASSWORD: ecs.Secret.fromSecretsManager(appSecret, 'DB_PASSWORD'),
@@ -146,6 +157,19 @@ export class ConsoleStack extends cdk.Stack {
           appSecret,
           'CONSOLE_PUSH_PUBLIC_KEY',
         ),
+        // A Web application OAuth client; the secret also signs the flow's cookies.
+        ...(googleEnabled
+          ? {
+              CONSOLE_GOOGLE_CLIENT_ID: ecs.Secret.fromSecretsManager(
+                appSecret,
+                'CONSOLE_GOOGLE_CLIENT_ID',
+              ),
+              CONSOLE_GOOGLE_CLIENT_SECRET: ecs.Secret.fromSecretsManager(
+                appSecret,
+                'CONSOLE_GOOGLE_CLIENT_SECRET',
+              ),
+            }
+          : {}),
       },
     });
 
