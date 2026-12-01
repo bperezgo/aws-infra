@@ -82,7 +82,9 @@ export class ConsoleStack extends cdk.Stack {
     //   aws secretsmanager create-secret --name <projectName>/console-api/app \
     //     --secret-string '{"DB_PASSWORD":"…","CONSOLE_PROVISION_TOKEN":"…",
     //       "SECRETS_PUBLIC_KEY":"…","CONSOLE_PUSH_PUBLIC_KEY":"…",
-    //       "CONSOLE_GOOGLE_CLIENT_ID":"…","CONSOLE_GOOGLE_CLIENT_SECRET":"…"}'
+    //       "CONSOLE_GOOGLE_CLIENT_ID":"…","CONSOLE_GOOGLE_CLIENT_SECRET":"…",
+    //       "CONSOLE_WOMPI_PUBLIC_KEY":"…","CONSOLE_WOMPI_PRIVATE_KEY":"…",
+    //       "CONSOLE_WOMPI_INTEGRITY_SECRET":"…","CONSOLE_WOMPI_EVENTS_SECRET":"…"}'
     // DB_PASSWORD is marketing_console_svc's — the db-admin task sets the role from it.
     const appSecret = secretsmanager.Secret.fromSecretNameV2(
       this,
@@ -170,6 +172,18 @@ export class ConsoleStack extends cdk.Stack {
               ),
             }
           : {}),
+        // Paying at /checkout through Wompi (POST /webhooks/wompi, receipts, reminders).
+        // The merchant's events URL is <CONSOLE_PUBLIC_URL>/webhooks/wompi; API and
+        // widget default to Wompi production. All four together (a partial set fails
+        // at boot), all of one environment (prod_/test_).
+        ...Object.fromEntries(
+          [
+            'CONSOLE_WOMPI_PUBLIC_KEY',
+            'CONSOLE_WOMPI_PRIVATE_KEY',
+            'CONSOLE_WOMPI_INTEGRITY_SECRET',
+            'CONSOLE_WOMPI_EVENTS_SECRET',
+          ].map((key) => [key, ecs.Secret.fromSecretsManager(appSecret, key)]),
+        ),
       },
     });
 

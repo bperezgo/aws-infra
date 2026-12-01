@@ -142,6 +142,25 @@ describe('ConsoleStack — console-api service', () => {
     assert.ok(!('CONSOLE_PUBLIC_URL' in envOf(app)));
   });
 
+  const WOMPI_KEYS = [
+    'CONSOLE_WOMPI_PUBLIC_KEY',
+    'CONSOLE_WOMPI_PRIVATE_KEY',
+    'CONSOLE_WOMPI_INTEGRITY_SECRET',
+    'CONSOLE_WOMPI_EVENTS_SECRET',
+  ];
+
+  test('payments at /checkout: all four Wompi values from the app secret, never env', () => {
+    const app = container(template, 'app');
+    // All four or none: a partial set fails console-api at boot.
+    for (const key of WOMPI_KEYS) {
+      assert.ok(secretNames(app).includes(key), key);
+      assert.ok(!(key in envOf(app)), key);
+    }
+    // Production API and Wompi's own widget: the overrides are for a local stack only.
+    assert.ok(!('CONSOLE_WOMPI_API_URL' in envOf(app)));
+    assert.ok(!('CONSOLE_WOMPI_CHECKOUT_URL' in envOf(app)));
+  });
+
   test('throttles sign-in by the client address Cloudflare reports', () => {
     // Every connection arrives from cloudflared on loopback.
     assert.equal(
