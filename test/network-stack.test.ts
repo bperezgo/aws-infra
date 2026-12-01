@@ -34,6 +34,13 @@ describe('NetworkStack', () => {
     });
   });
 
+  test('ECS Exec session logging is off, so CDK adds no logs:* on "*" to task roles', () => {
+    // Exec and SSM port-forwards still work (ssmmessages is granted separately).
+    template.hasResourceProperties('AWS::ECS::Cluster', {
+      Configuration: { ExecuteCommandConfiguration: { Logging: 'NONE' } },
+    });
+  });
+
   test('names the ECS cluster and enables Fargate capacity providers', () => {
     template.hasResourceProperties('AWS::ECS::Cluster', {
       ClusterName: `${TEST_PROJECT}-cluster`,

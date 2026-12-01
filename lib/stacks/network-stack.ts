@@ -62,6 +62,13 @@ export class NetworkStack extends cdk.Stack {
       vpc: this.vpc,
       containerInsights: false, // Enable later if needed
       enableFargateCapacityProviders: true,
+      // Every EcsService enables ECS Exec. With the DEFAULT exec logging, CDK
+      // grants each task role logs:CreateLogStream/PutLogEvents on "*", so one
+      // compromised task could forge lines in any log group (e.g. the dbadmin
+      // output run-sql.sh prints). NONE drops that grant; exec and SSM
+      // port-forwards still work (ssmmessages is granted separately). For
+      // exec-session auditing, switch to OVERRIDE with a dedicated log group.
+      executeCommandConfiguration: { logging: ecs.ExecuteCommandLogging.NONE },
     });
 
     // Service discovery namespace

@@ -329,8 +329,10 @@ export class ServicesStack extends cdk.Stack {
     // no explicit AWS credentials needed in the app; the SDK picks up the role.
     assetsBucket.grantReadWrite(laguna.taskDefinition.taskRole);
 
-    // Allow the task to read the CloudFront private key at startup.
-    lagunaCfSecret.grantRead(laguna.taskDefinition.taskRole);
+    // No task-role grant on the CloudFront key: CDN_PRIVATE_KEY is injected at
+    // start by the execution role (above) and the backend reads the env var. A
+    // task-role grant would let every container in the task, sidecars included,
+    // fetch the signing key at any time.
 
     // Grant laguna DB access — ingress added on imported SG handle
     // so the rule resource lives in this stack.

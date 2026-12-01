@@ -468,6 +468,25 @@ describe('ServicesStack — integrations, notifications and marketing events', (
     assert.ok(!secretNames().some((n) => n.startsWith('MARKETING_APP_EVENTS_SECRET_')));
   });
 
+  test('task role cannot read Secrets Manager (CDN key arrives via the execution role)', () => {
+    // CDN_PRIVATE_KEY is injected at start by the execution role and the backend
+    // reads the env var. A task-role grant would let every container in the task
+    // (incl. the Docker Hub sidecars) fetch the signing key at any time.
+    const taskRolePolicies = Object.entries(template.findResources('AWS::IAM::Policy')).filter(
+      ([id]) => id.includes('TaskRole'),
+    );
+    assert.ok(taskRolePolicies.length > 0, 'expected a task role policy');
+    for (const [id, p] of taskRolePolicies) {
+      for (const s of (p as any).Properties.PolicyDocument.Statement) {
+        const actions: string[] = [].concat(s.Action);
+        assert.ok(
+          !actions.some((a) => a.startsWith('secretsmanager:')),
+          `${id} grants ${actions.join(',')}`,
+        );
+      }
+    }
+  });
+
   test('lagunaMarketingEvents=off drops the events URL', () => {
     const { template: off } = synthServices({ lagunaMarketingEvents: 'off' });
     assert.ok(!('MARKETING_APP_EVENTS_URL' in envOf(off)));
