@@ -57,7 +57,7 @@ otelcol.processor.batch "app" {
   output {
     logs    = [otelcol.exporter.otlphttp.grafana_cloud.input]
     metrics = [otelcol.exporter.otlphttp.grafana_cloud.input]
-    traces  = [otelcol.exporter.otlphttp.grafana_cloud.input /*LANGFUSE_TRACES*/]
+    traces  = [otelcol.exporter.otlphttp.grafana_cloud.input ]
   }
 }
 

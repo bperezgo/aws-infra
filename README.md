@@ -84,10 +84,31 @@ the thing it names together with the secrets and env that go with it.
 | `whatsappAgentReadiness=develop` | `marketing` | allow placeholder facts (Meta TEST number only; default `serve`) |
 | `consoleDesiredCount=<n>` | `console` | task count (default 1; 0 parks it) |
 | `consoleTunnel=off` | `console` | drop cloudflared and stop trusting `CF-Connecting-IP` |
+| `consoleAlloy=off` | `console` | drop console-api's Alloy sidecar, its Grafana keys and its OTLP env (no telemetry) |
 | `consoleAgentApi=off` | `console` | no agent URL or ingress: replying from the console answers 503 |
 | `consoleGoogle=off` | `console` | password sign-in only (no Google client id/secret needed) |
 | `webDesiredCount=<n>` | `web` | task count (default 1; 0 parks it) |
 | `webTunnel=off` | `web` | drop laguna-web's cloudflared sidecar |
+| `webAlloy=off` | `web` | drop laguna-web's Alloy sidecar, its Grafana keys and its OTLP env (no telemetry) |
+
+### Telemetry secrets (Alloy sidecars)
+
+Every OTLP service's Alloy sidecar reads `GRAFANA_CLOUD_OTLP_ENDPOINT`,
+`GRAFANA_CLOUD_OTLP_USER` and `GRAFANA_CLOUD_OTLP_TOKEN` from that service's own
+infra secret; the app container never gets them. The keys must exist **before**
+deploying: ECS injects every referenced key at task start, so a missing one stops
+the whole task, even though Alloy is non-essential.
+
+| Secret | Read by | Escape hatch |
+|---|---|---|
+| `<proj>/laguna/infra` | laguna's Alloy (also `PG_MONITOR_DSN`) | `lagunaAlloy=off` |
+| `<proj>/whatsapp-agent/infra` | whatsapp-agent's Alloy (also the `LANGFUSE_*` keys) | `whatsappAgentAlloy=off` |
+| `<proj>/console-api/infra` | console-api's Alloy | `consoleAlloy=off` |
+| `<proj>/laguna-web/infra` | laguna-web's Alloy | `webAlloy=off` |
+
+whatsapp-agent, console-api and laguna-web share one pipeline,
+`observability/alloy/otlp-forward.alloy` (loopback OTLP/HTTP on 4318 → Grafana
+Cloud); comments are stripped when it is rendered, so editing them rolls nothing.
 
 ## marketing-app: releases and the ops console
 
@@ -124,7 +145,8 @@ Always deploy with `-e`: without it CDK also deploys the stack's dependencies.
   and reads the provisioning token from Secrets Manager.
 - **Secrets:** `bryan-dev/console-api/app` holds `DB_PASSWORD` (the
   `marketing_console_svc` login, set by `scripts/db/bootstrap-marketing.sql`) and
-  `CONSOLE_PROVISION_TOKEN`. `bryan-dev/console-api/infra` holds `CF_TUNNEL_TOKEN`.
+  `CONSOLE_PROVISION_TOKEN`. `bryan-dev/console-api/infra` holds `CF_TUNNEL_TOKEN` and
+  the three `GRAFANA_CLOUD_OTLP_*` keys for its Alloy sidecar.
   The secrets are read when a task starts: after changing one, force a new deployment.
 - **Trace links** stay hidden until `CONSOLE_TRACE_URL` is set (needs the Langfuse
   project id).

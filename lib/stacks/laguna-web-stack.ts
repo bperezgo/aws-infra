@@ -4,6 +4,7 @@ import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as servicediscovery from 'aws-cdk-lib/aws-servicediscovery';
 import { Construct } from 'constructs';
+import { otlpForwardAlloyConfig, TELEMETRY_ENV } from '../alloy-config';
 import { EcsService } from '../constructs/ecs-service';
 import { EcrStack } from './ecr-stack';
 
@@ -18,6 +19,7 @@ export interface LagunaWebStackProps extends cdk.StackProps {
   imageTags: {
     lagunaWeb: string;
     cloudflared: string;
+    alloy: string;
   };
 }
 
@@ -46,13 +48,22 @@ export class LagunaWebStack extends cdk.Stack {
     };
     const desiredCount = Number(ctx('webDesiredCount') ?? 1);
     const tunnelEnabled = ctx('webTunnel') !== 'off';
+    // Server-side traces through a loopback Alloy sidecar to Grafana Cloud (the
+    // shared otlp-forward.alloy, no Langfuse), joined to laguna's spans through
+    // traceparent. Idle until the frontend registers @vercel/otel. Off: no
+    // sidecar, no Grafana secrets, no OTLP endpoint.
+    const alloyEnabled = ctx('webAlloy') !== 'off';
     const port = 3000;
     const lagunaPort = 8080;
 
-    // What the tunnel sidecar reads: CF_TUNNEL_TOKEN. Its own tunnel and secret,
+    // What the sidecars read: CF_TUNNEL_TOKEN (cloudflared) and
+    // GRAFANA_CLOUD_OTLP_{ENDPOINT,USER,TOKEN} (alloy). Its own tunnel and secret,
     // so no other task can read it. Create once, out of band:
     //   aws secretsmanager create-secret --name <projectName>/laguna-web/infra \
-    //     --secret-string '{"CF_TUNNEL_TOKEN":"…"}'
+    //     --secret-string '{"CF_TUNNEL_TOKEN":"…","GRAFANA_CLOUD_OTLP_ENDPOINT":"…",
+    //       "GRAFANA_CLOUD_OTLP_USER":"…","GRAFANA_CLOUD_OTLP_TOKEN":"…"}'
+    // Every key must exist before deploying (ECS injects them all at task start),
+    // unless the sidecar that reads it is off.
     // The app itself has no secrets: sessions are the backend's JWT in a cookie.
     const infraSecret = secretsmanager.Secret.fromSecretNameV2(
       this,
@@ -76,6 +87,17 @@ export class LagunaWebStack extends cdk.Stack {
       cloudflaredImage: ecs.ContainerImage.fromRegistry(
         `cloudflare/cloudflared:${imageTags.cloudflared}`,
       ),
+      alloyImage: alloyEnabled
+        ? ecs.ContainerImage.fromRegistry(`grafana/alloy:${imageTags.alloy}`)
+        : undefined,
+      alloyConfig: alloyEnabled ? otlpForwardAlloyConfig({ langfuse: false }) : undefined,
+      alloySecrets: alloyEnabled
+        ? Object.fromEntries(
+            ['GRAFANA_CLOUD_OTLP_ENDPOINT', 'GRAFANA_CLOUD_OTLP_USER', 'GRAFANA_CLOUD_OTLP_TOKEN'].map(
+              (key) => [key, ecs.Secret.fromSecretsManager(infraSecret, key)],
+            ),
+          )
+        : undefined,
       // A static file, not an /api route: the check must pass while laguna is
       // down or mid-deploy, or the circuit breaker would roll the UI back.
       // 127.0.0.1, not localhost: busybox wget may try ::1 first, and Next listens
@@ -91,6 +113,16 @@ export class LagunaWebStack extends cdk.Stack {
         HOSTNAME: '0.0.0.0',
         // Read at runtime by the Next server only (never inlined for the browser).
         NEXT_PUBLIC_API_URL: `http://laguna.${namespace.namespaceName}:${lagunaPort}/api`,
+        // Unset endpoint means @vercel/otel exports nothing, so it follows the sidecar.
+        ...(alloyEnabled
+          ? {
+              OTEL_EXPORTER_OTLP_ENDPOINT: 'http://127.0.0.1:4318',
+              OTEL_SERVICE_NAME: 'laguna-web',
+              OTEL_RESOURCE_ATTRIBUTES:
+                `deployment.environment.name=${TELEMETRY_ENV},` +
+                `service.version=${imageTags.lagunaWeb}`,
+            }
+          : {}),
       },
     });
 

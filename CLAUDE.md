@@ -88,6 +88,14 @@ the aspect is the broad net; assertions pin the details.
 - **`PG_MONITOR_DSN` must exist in `<proj>/laguna/infra`** before deploying `-services` or
   `-dbadmin` — ECS injects every secret at task start, even for the non-essential Alloy
   sidecar. Escape hatch: `-c lagunaPgMonitor=off`.
+- **`GRAFANA_CLOUD_OTLP_{ENDPOINT,USER,TOKEN}` must exist in `<proj>/console-api/infra`
+  and `<proj>/laguna-web/infra`** before deploying `-console` / `-web`: their Alloy
+  sidecars read them, and a missing key stops the whole task at start. Escape hatches:
+  `-c consoleAlloy=off` / `-c webAlloy=off` (drop sidecar, keys and OTLP env together).
+- **New OTLP/HTTP service → reuse `observability/alloy/otlp-forward.alloy`** via
+  `otlpForwardAlloyConfig()` (`lib/alloy-config.ts`); don't copy it. Comments are
+  stripped at render time, so only directive edits change a task definition (and the
+  whatsapp-agent fixtures in `test/fixtures/` pin those).
 - Docs under `docs/` are kept local — don't commit them.
 
 ## Not enabled (on purpose)

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { describe, test } from 'node:test';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import {
@@ -20,6 +22,7 @@ type ContainerDef = {
   Secrets?: Array<{ Name: string; ValueFrom: unknown }>;
   HealthCheck?: unknown;
   Essential?: boolean;
+  Memory?: number;
   Command?: unknown[];
   Image?: unknown;
 };
@@ -191,9 +194,10 @@ describe('MarketingStack — whatsapp-agent service', () => {
     assert.ok(secretNames(container(template, 'cloudflared')).includes('TUNNEL_TOKEN'));
   });
 
-  test('alloy is non-essential and holds the Grafana Cloud creds', () => {
+  test('alloy is non-essential, capped at 256 MiB, and holds the Grafana Cloud creds', () => {
     const alloy = container(template, 'alloy');
     assert.equal(alloy.Essential, false);
+    assert.equal(alloy.Memory, 256);
     assert.ok(secretNames(alloy).includes('GRAFANA_CLOUD_OTLP_TOKEN'));
   });
 
@@ -303,6 +307,35 @@ describe('MarketingStack — escape hatches', () => {
     assert.equal(envOf(container(template, 'app')).ASSISTANT_READINESS, 'develop');
     assert.throws(() => synthMarketing({ whatsappAgentReadiness: 'yolo' }), /serve|develop/);
   });
+});
+
+describe('MarketingStack — rendered Alloy config is pinned', () => {
+  // The fixtures were captured before the config moved to the shared
+  // otlp-forward.alloy. Comments are now stripped at render time (so editing
+  // them never rolls the service), but every directive line must match the
+  // pre-change capture, in order: whatsapp-agent's pipeline is unchanged.
+  // Regenerate the fixtures only for an intended pipeline change.
+  const directives = (cfg: string) =>
+    cfg.split('\n').filter((l) => l.trim() !== '' && !/^\s*\/\//.test(l));
+  const fixture = (name: string) =>
+    fs.readFileSync(path.join(__dirname, 'fixtures', name), 'utf8');
+  const rendered = (template: ReturnType<typeof synthMarketing>['template']) =>
+    envOf(container(template, 'alloy')).ALLOY_CONFIG as string;
+
+  for (const [label, context, name] of [
+    ['with Langfuse on', {}, 'whatsapp-agent-alloy.langfuse-on.alloy'],
+    ['with whatsappAgentLangfuse=off', { whatsappAgentLangfuse: 'off' }, 'whatsapp-agent-alloy.langfuse-off.alloy'],
+  ] as const) {
+    test(`${label}, ALLOY_CONFIG has the fixture's directives, unchanged`, () => {
+      const cfg = rendered(synthMarketing(context).template);
+      assert.deepEqual(directives(cfg), directives(fixture(name)));
+    });
+
+    test(`${label}, ALLOY_CONFIG carries no comments`, () => {
+      const cfg = rendered(synthMarketing(context).template);
+      assert.doesNotMatch(cfg, /^\s*\/\//m);
+    });
+  }
 });
 
 describe('EcrStack — marketing repos', () => {

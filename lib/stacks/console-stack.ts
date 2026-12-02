@@ -5,6 +5,7 @@ import * as rds from 'aws-cdk-lib/aws-rds';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as servicediscovery from 'aws-cdk-lib/aws-servicediscovery';
 import { Construct } from 'constructs';
+import { otlpForwardAlloyConfig, TELEMETRY_ENV } from '../alloy-config';
 import { EcsService } from '../constructs/ecs-service';
 import { EcrStack } from './ecr-stack';
 import { MARKETING_DB } from './marketing-stack';
@@ -22,6 +23,7 @@ export interface ConsoleStackProps extends cdk.StackProps {
   imageTags: {
     consoleApi: string;
     cloudflared: string;
+    alloy: string;
   };
 }
 
@@ -74,6 +76,10 @@ export class ConsoleStack extends cdk.Stack {
     // Off: none of the three is set and only password sign-in shows. The client id
     // and secret must be in the app secret before deploying with it on.
     const googleEnabled = ctx('consoleGoogle') !== 'off';
+    // Traces, metrics and logs through a loopback Alloy sidecar to Grafana Cloud
+    // (the shared otlp-forward.alloy, no Langfuse). Off: no sidecar, no Grafana
+    // secrets, and no OTLP endpoint, which is the app's "no telemetry" switch.
+    const alloyEnabled = ctx('consoleAlloy') !== 'off';
     const agentPort = 8080;
     const port = 8090;
 
@@ -91,8 +97,11 @@ export class ConsoleStack extends cdk.Stack {
       'ConsoleApiAppSecret',
       `${projectName}/console-api/app`,
     );
-    // What the tunnel sidecar reads: CF_TUNNEL_TOKEN. Its own tunnel and secret,
-    // so neither the agent's nor laguna's task can read it.
+    // What the sidecars read: CF_TUNNEL_TOKEN (cloudflared) and
+    // GRAFANA_CLOUD_OTLP_{ENDPOINT,USER,TOKEN} (alloy). Its own tunnel and secret,
+    // so neither the agent's nor laguna's task can read it. Every key must exist
+    // before deploying (ECS injects them all at task start), unless the sidecar
+    // that reads it is off.
     const infraSecret = secretsmanager.Secret.fromSecretNameV2(
       this,
       'ConsoleApiInfraSecret',
@@ -119,6 +128,17 @@ export class ConsoleStack extends cdk.Stack {
       cloudflaredImage: ecs.ContainerImage.fromRegistry(
         `cloudflare/cloudflared:${imageTags.cloudflared}`,
       ),
+      alloyImage: alloyEnabled
+        ? ecs.ContainerImage.fromRegistry(`grafana/alloy:${imageTags.alloy}`)
+        : undefined,
+      alloyConfig: alloyEnabled ? otlpForwardAlloyConfig({ langfuse: false }) : undefined,
+      alloySecrets: alloyEnabled
+        ? Object.fromEntries(
+            ['GRAFANA_CLOUD_OTLP_ENDPOINT', 'GRAFANA_CLOUD_OTLP_USER', 'GRAFANA_CLOUD_OTLP_TOKEN'].map(
+              (key) => [key, ecs.Secret.fromSecretsManager(infraSecret, key)],
+            ),
+          )
+        : undefined,
       // Distroless image: the binary probes its own /healthz.
       healthCheckCommand: ['/app/console-api', 'healthcheck'],
       // Reached only through the tunnel; nothing resolves it inside the VPC.
@@ -143,6 +163,15 @@ export class ConsoleStack extends cdk.Stack {
         // OAuth client's redirect URI must match exactly) and invitation links point
         // at it. Goes together with the Google client id and secret below.
         ...(googleEnabled ? { CONSOLE_PUBLIC_URL: CONSOLE_PUBLIC_URL } : {}),
+        // Unset means no telemetry at all in this app, so it follows the sidecar.
+        ...(alloyEnabled
+          ? {
+              OTEL_EXPORTER_OTLP_ENDPOINT: 'http://127.0.0.1:4318',
+              OTEL_SERVICE_NAME: 'console-api',
+              ENVIRONMENT: TELEMETRY_ENV,
+              SERVICE_VERSION: imageTags.consoleApi,
+            }
+          : {}),
       },
       secrets: {
         PGPASSWORD: ecs.Secret.fromSecretsManager(appSecret, 'DB_PASSWORD'),

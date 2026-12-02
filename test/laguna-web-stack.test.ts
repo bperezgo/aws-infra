@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { Match } from 'aws-cdk-lib/assertions';
-import { synthCi, synthEcr, synthLagunaWeb } from './support/harness';
+import {
+  synthCi,
+  synthEcr,
+  synthLagunaWeb,
+  synthMarketing,
+  TEST_IMAGE_TAGS,
+  TEST_PROJECT,
+} from './support/harness';
 
 // laguna's operations UI (Next.js), formerly on Netlify. It runs as its own
 // Fargate service behind its own Cloudflare Tunnel and reaches the backend
@@ -13,6 +20,8 @@ type ContainerDef = {
   Secrets?: Array<{ Name: string; ValueFrom: unknown }>;
   HealthCheck?: { Command: string[] };
   PortMappings?: Array<{ ContainerPort: number }>;
+  Essential?: boolean;
+  Memory?: number;
 };
 
 const containers = (template: ReturnType<typeof synthLagunaWeb>['template']) => {
@@ -107,6 +116,90 @@ describe('LagunaWebStack — laguna-web service', () => {
   test('webDesiredCount=0 parks the service', () => {
     const { template: t } = synthLagunaWeb({ webDesiredCount: 0 });
     t.hasResourceProperties('AWS::ECS::Service', { DesiredCount: 0 });
+  });
+});
+
+describe('LagunaWebStack — telemetry (Alloy sidecar)', () => {
+  const { template } = synthLagunaWeb();
+  const secretNames = (c: ContainerDef) => (c.Secrets ?? []).map((x) => x.Name);
+  const grafanaKeys = ['GRAFANA_CLOUD_OTLP_ENDPOINT', 'GRAFANA_CLOUD_OTLP_USER', 'GRAFANA_CLOUD_OTLP_TOKEN'];
+  // Server-side traces only for now: @vercel/otel in the frontend's
+  // instrumentation.ts reads the standard OTel env below.
+  const attrs = () =>
+    Object.fromEntries(
+      String(envOf(container(template, 'app')).OTEL_RESOURCE_ATTRIBUTES ?? '')
+        .split(',')
+        .filter(Boolean)
+        .map((kv) => kv.split('=') as [string, string]),
+    );
+
+  test('runs an alloy collector next to the app and cloudflared', () => {
+    const names = containers(template).map((c) => c.Name);
+    for (const n of ['app', 'cloudflared', 'alloy']) assert.ok(names.includes(n), `missing ${n}`);
+  });
+
+  test('alloy is non-essential and hard-capped at 256 MiB', () => {
+    const alloy = container(template, 'alloy');
+    assert.equal(alloy.Essential, false);
+    assert.equal(alloy.Memory, 256);
+  });
+
+  test('alloy runs the shared OTLP forwarder on loopback, without Langfuse', () => {
+    const cfg = envOf(container(template, 'alloy')).ALLOY_CONFIG as string;
+    assert.match(cfg, /endpoint\s*=\s*"127\.0\.0\.1:4318"/);
+    assert.ok(!cfg.includes('0.0.0.0'));
+    assert.doesNotMatch(cfg, /langfuse/i);
+  });
+
+  test('app exports OTLP/HTTP to the loopback collector', () => {
+    assert.equal(
+      envOf(container(template, 'app')).OTEL_EXPORTER_OTLP_ENDPOINT,
+      'http://127.0.0.1:4318',
+    );
+  });
+
+  test('identifies as laguna-web, in whatsapp-agent\'s environment, at its image tag', () => {
+    assert.equal(envOf(container(template, 'app')).OTEL_SERVICE_NAME, 'laguna-web');
+    const agentAttrs = String(
+      envOf(
+        (Object.values(synthMarketing().template.findResources('AWS::ECS::TaskDefinition'))[0] as any)
+          .Properties.ContainerDefinitions.find((c: ContainerDef) => c.Name === 'app'),
+      ).OTEL_RESOURCE_ATTRIBUTES,
+    );
+    const agentEnv = /deployment\.environment\.name=([^,]+)/.exec(agentAttrs)?.[1];
+    assert.ok(agentEnv);
+    assert.equal(attrs()['deployment.environment.name'], agentEnv);
+    assert.equal(attrs()['service.version'], TEST_IMAGE_TAGS.lagunaWeb);
+  });
+
+  test('alloy reads the Grafana Cloud credentials from <proj>/laguna-web/infra', () => {
+    const alloy = container(template, 'alloy');
+    for (const key of grafanaKeys) {
+      const s = (alloy.Secrets ?? []).find((x) => x.Name === key);
+      assert.ok(s, `alloy needs ${key}`);
+      const from = JSON.stringify(s.ValueFrom);
+      assert.ok(from.includes(`${TEST_PROJECT}/laguna-web/infra`), `${key} from the infra secret`);
+      assert.ok(from.includes(`:${key}::`), `${key} reads its own key`);
+    }
+  });
+
+  test('the app holds no Grafana Cloud credentials', () => {
+    const app = container(template, 'app');
+    const names = [...Object.keys(envOf(app)), ...secretNames(app)];
+    assert.ok(!names.some((n) => n.startsWith('GRAFANA_CLOUD_')), names.join(','));
+  });
+
+  test('task size stays 256 CPU / 1024 MiB with the collector', () => {
+    template.hasResourceProperties('AWS::ECS::TaskDefinition', { Cpu: '256', Memory: '1024' });
+  });
+
+  test('webAlloy=off drops the collector, its secrets and the OTLP endpoint', () => {
+    const { template: off } = synthLagunaWeb({ webAlloy: 'off' });
+    const cs = containers(off);
+    assert.ok(!cs.some((c) => c.Name === 'alloy'));
+    const secrets = cs.flatMap(secretNames);
+    assert.ok(!secrets.some((n) => n.startsWith('GRAFANA_CLOUD_')), secrets.join(','));
+    assert.ok(!('OTEL_EXPORTER_OTLP_ENDPOINT' in envOf(container(off, 'app'))));
   });
 });
 

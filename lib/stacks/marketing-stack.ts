@@ -1,5 +1,3 @@
-import * as fs from 'fs';
-import * as path from 'path';
 import * as cdk from 'aws-cdk-lib';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
@@ -7,6 +5,7 @@ import * as rds from 'aws-cdk-lib/aws-rds';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as servicediscovery from 'aws-cdk-lib/aws-servicediscovery';
 import { Construct } from 'constructs';
+import { otlpForwardAlloyConfig, TELEMETRY_ENV } from '../alloy-config';
 import { EcsService } from '../constructs/ecs-service';
 import { EcrStack } from './ecr-stack';
 
@@ -31,31 +30,6 @@ export interface MarketingStackProps extends cdk.StackProps {
 export const MARKETING_DB = 'marketing';
 export const MARKETING_SVC_ROLE = 'marketing_svc';
 export const MARKETING_OWNER_ROLE = 'marketing_owner';
-
-const ALLOY_DIR = path.join(__dirname, '..', '..', 'observability', 'alloy');
-const LANGFUSE_MARKER = '/*LANGFUSE_TRACES*/';
-
-/**
- * The whatsapp-agent config, with the Langfuse trace branch appended when on.
- * Exported for tests; throws if the marker that wires the branch in is missing,
- * so an edit to the base file can't silently drop Langfuse.
- */
-export function whatsappAgentAlloyConfig(langfuse: boolean): string {
-  const base = fs.readFileSync(path.join(ALLOY_DIR, 'whatsapp-agent.alloy'), 'utf8');
-  if (!base.includes(LANGFUSE_MARKER)) {
-    throw new Error(`whatsapp-agent.alloy lost its ${LANGFUSE_MARKER} marker`);
-  }
-  if (!langfuse) return base.replace(LANGFUSE_MARKER, '');
-  const branch = fs.readFileSync(
-    path.join(ALLOY_DIR, 'whatsapp-agent-langfuse.alloy'),
-    'utf8',
-  );
-  return (
-    base.replace(LANGFUSE_MARKER, ', otelcol.processor.transform.langfuse.input') +
-    '\n' +
-    branch
-  );
-}
 
 /**
  * marketing-app services. Today: the WhatsApp agent — a Go service that answers
@@ -108,10 +82,9 @@ export class MarketingStack extends cdk.Stack {
     if (readiness !== 'serve' && readiness !== 'develop') {
       throw new Error(`whatsappAgentReadiness must be serve|develop, got "${readiness}"`);
     }
-    // Telemetry labels, not the cdk.json `env` (which only names the stacks): this
-    // deployment serves real customers, and `marketing` groups the product's
-    // services apart from laguna in Grafana.
-    const telemetryEnv = 'production';
+    // Telemetry labels (TELEMETRY_ENV, shared with console-api and laguna-web):
+    // `marketing` groups the product's services apart from laguna in Grafana.
+    const telemetryEnv = TELEMETRY_ENV;
     const serviceNamespace = 'marketing';
 
     // What the running app reads. Create once (keys must all exist or the task
@@ -177,7 +150,7 @@ export class MarketingStack extends cdk.Stack {
       alloyImage: alloyEnabled
         ? ecs.ContainerImage.fromRegistry(`grafana/alloy:${imageTags.alloy}`)
         : undefined,
-      alloyConfig: alloyEnabled ? whatsappAgentAlloyConfig(langfuseEnabled) : undefined,
+      alloyConfig: alloyEnabled ? otlpForwardAlloyConfig({ langfuse: langfuseEnabled }) : undefined,
       alloySecrets: alloyEnabled ? alloySecrets : undefined,
       // Distroless image: no shell or wget, so the binary probes its own /healthz
       // (liveness — /readyz would fail on a Postgres blip and have ECS replace a

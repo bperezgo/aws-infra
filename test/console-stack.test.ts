@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { Match } from 'aws-cdk-lib/assertions';
-import { synthCi, synthConsole, synthDbAdmin, synthEcr } from './support/harness';
+import {
+  synthCi,
+  synthConsole,
+  synthDbAdmin,
+  synthEcr,
+  synthMarketing,
+  TEST_IMAGE_TAGS,
+  TEST_PROJECT,
+} from './support/harness';
 
 // marketing-app's operations console: console-api serving the built console-web
 // from one origin (its session cookie is SameSite=Strict). Its own stack so a
@@ -15,6 +23,8 @@ type ContainerDef = {
   HealthCheck?: { Command: string[] };
   PortMappings?: Array<{ ContainerPort: number }>;
   Image?: unknown;
+  Essential?: boolean;
+  Memory?: number;
 };
 
 const container = (template: ReturnType<typeof synthConsole>['template'], name: string) => {
@@ -245,6 +255,84 @@ describe('ConsoleStack — escape hatches', () => {
     assert.ok(
       !taskDef.Properties.ContainerDefinitions.some((c: ContainerDef) => c.Name === 'cloudflared'),
     );
+  });
+});
+
+describe('ConsoleStack — telemetry (Alloy sidecar)', () => {
+  const { template } = synthConsole();
+  const allContainers = (t: typeof template): ContainerDef[] =>
+    (Object.values(t.findResources('AWS::ECS::TaskDefinition'))[0] as any).Properties
+      .ContainerDefinitions;
+  const grafanaKeys = ['GRAFANA_CLOUD_OTLP_ENDPOINT', 'GRAFANA_CLOUD_OTLP_USER', 'GRAFANA_CLOUD_OTLP_TOKEN'];
+
+  test('runs an alloy collector next to the app and cloudflared', () => {
+    const names = allContainers(template).map((c) => c.Name);
+    for (const n of ['app', 'cloudflared', 'alloy']) assert.ok(names.includes(n), `missing ${n}`);
+  });
+
+  test('alloy is non-essential and hard-capped at 256 MiB', () => {
+    const alloy = container(template, 'alloy');
+    assert.equal(alloy.Essential, false);
+    assert.equal(alloy.Memory, 256);
+  });
+
+  test('alloy runs the shared OTLP forwarder, without Langfuse', () => {
+    const cfg = envOf(container(template, 'alloy')).ALLOY_CONFIG as string;
+    assert.match(cfg, /endpoint\s*=\s*"127\.0\.0\.1:4318"/);
+    assert.ok(!cfg.includes('0.0.0.0'));
+    assert.doesNotMatch(cfg, /langfuse/i);
+  });
+
+  test('app exports OTLP/HTTP to the loopback collector', () => {
+    assert.equal(
+      envOf(container(template, 'app')).OTEL_EXPORTER_OTLP_ENDPOINT,
+      'http://127.0.0.1:4318',
+    );
+  });
+
+  test('identifies as console-api, in whatsapp-agent\'s environment, at its image tag', () => {
+    const env = envOf(container(template, 'app'));
+    assert.equal(env.OTEL_SERVICE_NAME, 'console-api');
+    const agentAttrs = String(
+      envOf(
+        (Object.values(synthMarketing().template.findResources('AWS::ECS::TaskDefinition'))[0] as any)
+          .Properties.ContainerDefinitions.find((c: ContainerDef) => c.Name === 'app'),
+      ).OTEL_RESOURCE_ATTRIBUTES,
+    );
+    const agentEnv = /deployment\.environment\.name=([^,]+)/.exec(agentAttrs)?.[1];
+    assert.ok(agentEnv, 'whatsapp-agent reports a deployment environment');
+    assert.equal(env.ENVIRONMENT, agentEnv);
+    assert.equal(env.SERVICE_VERSION, TEST_IMAGE_TAGS.consoleApi);
+  });
+
+  test('alloy reads the Grafana Cloud credentials from <proj>/console-api/infra', () => {
+    const alloy = container(template, 'alloy');
+    for (const key of grafanaKeys) {
+      const s = (alloy.Secrets ?? []).find((x) => x.Name === key);
+      assert.ok(s, `alloy needs ${key}`);
+      const from = JSON.stringify(s.ValueFrom);
+      assert.ok(from.includes(`${TEST_PROJECT}/console-api/infra`), `${key} from the infra secret`);
+      assert.ok(from.includes(`:${key}::`), `${key} reads its own key`);
+    }
+  });
+
+  test('the app holds no Grafana Cloud credentials', () => {
+    const app = container(template, 'app');
+    const names = [...Object.keys(envOf(app)), ...secretNames(app)];
+    assert.ok(!names.some((n) => n.startsWith('GRAFANA_CLOUD_')), names.join(','));
+  });
+
+  test('task size stays 256 CPU / 1024 MiB with the collector', () => {
+    template.hasResourceProperties('AWS::ECS::TaskDefinition', { Cpu: '256', Memory: '1024' });
+  });
+
+  test('consoleAlloy=off drops the collector, its secrets and the OTLP endpoint', () => {
+    const { template: off } = synthConsole({ consoleAlloy: 'off' });
+    const cs = allContainers(off);
+    assert.ok(!cs.some((c) => c.Name === 'alloy'));
+    const secrets = cs.flatMap(secretNames);
+    assert.ok(!secrets.some((n) => n.startsWith('GRAFANA_CLOUD_')), secrets.join(','));
+    assert.ok(!('OTEL_EXPORTER_OTLP_ENDPOINT' in envOf(container(off, 'app'))));
   });
 });
 
