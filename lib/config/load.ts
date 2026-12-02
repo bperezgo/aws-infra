@@ -5,8 +5,10 @@ import { z, ZodError } from 'zod';
 import {
   AppConfigSchema,
   ImageTagsSchema,
+  OpsConfigSchema,
   type AppConfig,
   type ImageTags,
+  type OpsConfig,
 } from './schema';
 
 /**
@@ -15,7 +17,7 @@ import {
  * field so the user knows where to set the value.
  */
 function parseOrThrow<T>(
-  schema: z.ZodType<T>,
+  schema: z.ZodType<T, unknown>,
   input: unknown,
   source: string,
   hints: Record<string, string> = {},
@@ -47,6 +49,26 @@ export function loadAppConfig(app: cdk.App): AppConfig {
     account: 'export CDK_DEFAULT_ACCOUNT or configure AWS credentials',
     region: 'export CDK_DEFAULT_REGION=us-east-1 (or AWS_REGION)',
     githubOwner: 'set in cdk.json context or pass -c githubOwner=<gh-user-or-org>',
+  });
+}
+
+/**
+ * Optional ops context (all deploy-time `-c` flags, never committed):
+ *   grafanaAwsAccountId + grafanaExternalId → Grafana's read-only AWS role
+ *   alertEmail                              → budget / cost-anomaly notifications
+ * Absent means that piece is not synthesized.
+ */
+export function loadOpsConfig(app: cdk.App): OpsConfig {
+  const raw = {
+    grafanaAwsAccountId: app.node.tryGetContext('grafanaAwsAccountId'),
+    grafanaExternalId: app.node.tryGetContext('grafanaExternalId'),
+    alertEmail: app.node.tryGetContext('alertEmail'),
+  };
+
+  return parseOrThrow(OpsConfigSchema, raw, 'OpsConfig', {
+    grafanaAwsAccountId: 'pass -c grafanaAwsAccountId=<id> (Grafana CloudWatch data source → Grafana Assume Role)',
+    grafanaExternalId: 'pass -c grafanaExternalId=<id> (shown next to the account ID in the data source)',
+    alertEmail: 'pass -c alertEmail=<address> when deploying the cost stack',
   });
 }
 

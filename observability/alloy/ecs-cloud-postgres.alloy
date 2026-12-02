@@ -1,0 +1,35 @@
+// Postgres monitoring branch for the laguna cloud Alloy sidecar (grafana-ops-baseline).
+// Appended to ecs-cloud.alloy by lib/stacks/services-stack.ts unless
+// `-c lagunaPgMonitor=off` (or `lagunaAlloy=off`) — so the exporter never runs
+// with an empty DSN.
+//
+// Reads the shared RDS instance's statistics (connections per database/state,
+// max_connections, locks, database sizes, transaction rates, pg_stat_statements)
+// as role `pg_monitor_ro` (GRANT pg_monitor only: stats views, no table data).
+// Created by scripts/db/create-monitor-role.sql. The DSN comes from the
+// PG_MONITOR_DSN key in <project>/laguna/infra, injected only into this sidecar:
+//   postgres://pg_monitor_ro:<pw>@<rds-endpoint>:5432/main?sslmode=require
+//
+// Feeds the "app" pipeline (this service's own telemetry), NEVER the edge relay.
+// One connection, scraped every 60 s: small next to the 256 MiB cap shared with
+// the relay queues. If Alloy OOMs after this lands, drop stat_statements first.
+
+prometheus.exporter.postgres "rds" {
+  data_source_names = [sys.env("PG_MONITOR_DSN")]
+
+  // Defaults (database, locks, stat_database, settings incl. max_connections, …)
+  // plus aggregated query stats. pg_stat_statements stores NORMALIZED text
+  // (literals → $1, $2), so no bound values leave the database.
+  enabled_collectors = ["stat_statements"]
+
+  stat_statements {
+    include_query = true
+    query_length  = 200
+  }
+}
+
+prometheus.scrape "postgres" {
+  targets         = prometheus.exporter.postgres.rds.targets
+  scrape_interval = "60s"
+  forward_to      = [otelcol.receiver.prometheus.app.receiver]
+}

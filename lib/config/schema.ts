@@ -55,3 +55,41 @@ export const ImageTagsSchema = z.object({
 });
 
 export type ImageTags = z.infer<typeof ImageTagsSchema>;
+
+// ── Optional ops context (grafana-ops-baseline) ─────────────────────────────────
+// Deploy-time only: the repo is public, so these never go in cdk.json. Absent (or
+// passed empty, as `-c key=` does) means the feature is off — that is the opt-in,
+// not a silent default. A half-supplied or malformed value fails synth.
+const PLACEHOLDER_ALERT_EMAIL = 'alerts@example.com';
+
+const optional = <T extends z.ZodTypeAny>(schema: T) =>
+  z.preprocess((v) => (v === '' || v === null ? undefined : v), schema.optional());
+
+export const OpsConfigSchema = z
+  .object({
+    grafanaAwsAccountId: optional(z.string().regex(/^\d{12}$/, 'must be a 12-digit AWS account ID')),
+    grafanaExternalId: optional(z.string().min(1)),
+    alertEmail: optional(
+      z
+        .string()
+        .email('must be a valid email address')
+        .refine((v) => v !== PLACEHOLDER_ALERT_EMAIL, 'is the scrubbed placeholder; a real address is required'),
+    ),
+  })
+  .superRefine((v, ctx) => {
+    if (v.grafanaAwsAccountId && !v.grafanaExternalId) {
+      ctx.addIssue({ code: 'custom', path: ['grafanaExternalId'], message: 'required when grafanaAwsAccountId is set' });
+    }
+    if (v.grafanaExternalId && !v.grafanaAwsAccountId) {
+      ctx.addIssue({ code: 'custom', path: ['grafanaAwsAccountId'], message: 'required when grafanaExternalId is set' });
+    }
+  })
+  .transform((v) => ({
+    grafana:
+      v.grafanaAwsAccountId && v.grafanaExternalId
+        ? { awsAccountId: v.grafanaAwsAccountId, externalId: v.grafanaExternalId }
+        : undefined,
+    alertEmail: v.alertEmail,
+  }));
+
+export type OpsConfig = z.output<typeof OpsConfigSchema>;

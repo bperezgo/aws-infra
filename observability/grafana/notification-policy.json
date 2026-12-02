@@ -1,0 +1,23 @@
+{
+  "_comment": "Grafana notification policy tree (grafana-ops-baseline). PUT whole by scripts/grafana-alerts.sh, which REPLACES the stack's existing tree (it saves the old one to a backup file first). ${IRM_CONTACT_POINT} is the contact point Grafana IRM creates for its Grafana Alerting integration; ops-email is upserted by the script from $ALERT_EMAIL.",
+  "receiver": "ops-email",
+  "group_by": ["grafana_folder", "alertname"],
+  "group_wait": "30s",
+  "group_interval": "5m",
+  "repeat_interval": "4h",
+  "routes": [
+    {
+      "receiver": "${IRM_CONTACT_POINT}",
+      "object_matchers": [["severity", "=", "page"]],
+      "group_wait": "30s",
+      "repeat_interval": "1h",
+      "continue": false
+    },
+    {
+      "receiver": "ops-email",
+      "object_matchers": [["severity", "=", "warning"]],
+      "repeat_interval": "4h",
+      "continue": false
+    }
+  ]
+}

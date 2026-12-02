@@ -80,3 +80,23 @@ export class CostStack extends cdk.Stack {
     });
   }
 }
+
+/**
+ * Adds `<projectName>-cost` to the app only when an alert address is supplied
+ * (`-c alertEmail=...`, validated by loadOpsConfig). The repo is public, so the
+ * address is never committed; without it (offline synth, CI) the stack is simply
+ * absent — `cdk deploy` skips it, it does NOT delete the deployed one.
+ */
+export function addCostStack(
+  app: cdk.App,
+  props: { projectName: string; account: string; alertEmail?: string; monthlyBudgetUsd?: number },
+): CostStack | undefined {
+  if (!props.alertEmail) return undefined;
+  return new CostStack(app, `${props.projectName}-cost`, {
+    // CE resources require us-east-1 regardless of project region.
+    env: { account: props.account, region: 'us-east-1' },
+    projectName: props.projectName,
+    alertEmail: props.alertEmail,
+    monthlyBudgetUsd: props.monthlyBudgetUsd ?? 50,
+  });
+}

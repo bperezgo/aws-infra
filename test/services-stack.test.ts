@@ -492,3 +492,55 @@ describe('ServicesStack — integrations, notifications and marketing events', (
     assert.ok(!('MARKETING_APP_EVENTS_URL' in envOf(off)));
   });
 });
+
+// spec: observability/database-monitoring. Alloy's built-in postgres exporter
+// reads the shared RDS instance's stats with a pg_monitor-only role. The DSN is a
+// secret only the (non-essential) Alloy container receives.
+describe('ServicesStack — database monitoring', () => {
+  const containers = (t: ReturnType<typeof synthServices>['template']) =>
+    (Object.values(t.findResources('AWS::ECS::TaskDefinition'))[0] as any).Properties
+      .ContainerDefinitions as any[];
+  const secretNames = (c: any): string[] => (c?.Secrets ?? []).map((s: any) => s.Name);
+  const alloyConfig = (t: ReturnType<typeof synthServices>['template']): string =>
+    containers(t)
+      .find((c) => c.Name === 'alloy')
+      .Environment.find((e: any) => e.Name === 'ALLOY_CONFIG').Value;
+
+  const { template } = synthServices();
+
+  test('alloy gets PG_MONITOR_DSN from the laguna infra secret', () => {
+    const alloy = containers(template).find((c) => c.Name === 'alloy');
+    const dsn = (alloy.Secrets ?? []).find((s: any) => s.Name === 'PG_MONITOR_DSN');
+    assert.ok(dsn, 'alloy has no PG_MONITOR_DSN secret');
+    // ValueFrom is an Fn::Join of the secret ARN + ":PG_MONITOR_DSN::".
+    const ref = JSON.stringify(dsn.ValueFrom);
+    assert.match(ref, /laguna\/infra/);
+    assert.match(ref, /:PG_MONITOR_DSN::/);
+  });
+
+  test('the app container never receives the monitoring DSN', () => {
+    const app = containers(template).find((c) => c.Name === 'app');
+    assert.ok(!secretNames(app).includes('PG_MONITOR_DSN'));
+  });
+
+  test('alloy config exports postgres metrics into the app pipeline, never the edge relay', () => {
+    const cfg = alloyConfig(template);
+    assert.match(cfg, /prometheus\.exporter\.postgres "rds"/);
+    assert.match(cfg, /data_source_names\s*=\s*\[sys\.env\("PG_MONITOR_DSN"\)\]/);
+    const scrape = cfg.slice(cfg.indexOf('prometheus.scrape "postgres"'));
+    assert.match(scrape, /forward_to\s*=\s*\[otelcol\.receiver\.prometheus\.app\.receiver\]/);
+    assert.ok(!/edge_relay/.test(scrape.split('\n}')[0]), 'postgres scrape must not feed the edge relay');
+  });
+
+  test('-c lagunaPgMonitor=off drops the DSN and the exporter', () => {
+    const { template: off } = synthServices({ lagunaPgMonitor: 'off' });
+    const alloy = containers(off).find((c) => c.Name === 'alloy');
+    assert.ok(!secretNames(alloy).includes('PG_MONITOR_DSN'));
+    assert.ok(!/prometheus\.exporter\.postgres/.test(alloyConfig(off)));
+  });
+
+  test('-c lagunaAlloy=off drops it with the sidecar', () => {
+    const { template: off } = synthServices({ lagunaAlloy: 'off' });
+    for (const c of containers(off)) assert.ok(!secretNames(c).includes('PG_MONITOR_DSN'), c.Name);
+  });
+});

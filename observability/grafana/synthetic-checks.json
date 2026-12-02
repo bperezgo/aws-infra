@@ -1,0 +1,12 @@
+{
+  "_comment": "Grafana Synthetic Monitoring HTTP checks, applied by scripts/grafana-alerts.sh (upserted by job name). Each probe goes through Cloudflare + the service's tunnel to the app, so a pass proves the whole public path. 4 checks x 1 probe every 2 min ~ 88k executions/month: inside the free tier at time of writing. probe_success{job=...} lands in Mimir; alert-rules.json alerts on it.",
+  "frequencySeconds": 120,
+  "timeoutSeconds": 10,
+  "probes": ["NorthVirginia"],
+  "checks": [
+    { "job": "laguna-api", "target": "https://api.laguna-escondida.com/api/health" },
+    { "job": "laguna-web", "target": "https://pos.kuentapos.com/favicon.svg" },
+    { "job": "console", "target": "https://console.laguna-escondida.com/healthz" },
+    { "job": "whatsapp-agent", "target": "https://wa.laguna-escondida.com/healthz" }
+  ]
+}

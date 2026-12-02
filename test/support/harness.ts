@@ -9,6 +9,7 @@ import { ConsoleStack } from '../../lib/stacks/console-stack';
 import { LagunaWebStack } from '../../lib/stacks/laguna-web-stack';
 import { DbAdminStack } from '../../lib/stacks/db-admin-stack';
 import { CiStack } from '../../lib/stacks/ci-stack';
+import { MonitoringStack } from '../../lib/stacks/monitoring-stack';
 
 // Fixed, valid-looking values so tests are deterministic and never hit AWS.
 // projectName must satisfy lib/config/schema.ts (lowercase, letter-first, 3-31).
@@ -238,6 +239,22 @@ export function synthCi(): { stack: CiStack; template: Template } {
     projectName: TEST_PROJECT,
     ecr,
     githubOwner: 'test-owner',
+  });
+  return { stack, template: Template.fromStack(stack) };
+}
+
+/**
+ * MonitoringStack (grafana-ops-baseline). `grafana` mirrors the optional
+ * -c grafanaAwsAccountId/grafanaExternalId pair; omitted = no Grafana role.
+ */
+export function synthMonitoring(
+  grafana?: { awsAccountId: string; externalId: string },
+): { stack: MonitoringStack; template: Template } {
+  const app = new cdk.App();
+  const stack = new MonitoringStack(app, `${TEST_PROJECT}-monitoring`, {
+    env: TEST_ENV,
+    projectName: TEST_PROJECT,
+    grafana,
   });
   return { stack, template: Template.fromStack(stack) };
 }

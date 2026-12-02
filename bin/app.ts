@@ -2,7 +2,7 @@
 import 'source-map-support/register';
 import * as path from 'path';
 import * as cdk from 'aws-cdk-lib';
-import { loadAppConfig, loadImageTags } from '../lib/config';
+import { loadAppConfig, loadImageTags, loadOpsConfig } from '../lib/config';
 import { NetworkStack } from '../lib/stacks/network-stack';
 import { DataStack } from '../lib/stacks/data-stack';
 import { EcrStack } from '../lib/stacks/ecr-stack';
@@ -13,7 +13,8 @@ import { MarketingStack } from '../lib/stacks/marketing-stack';
 import { LagunaWebStack } from '../lib/stacks/laguna-web-stack';
 import { ConsoleStack } from '../lib/stacks/console-stack';
 import { TailscaleStack } from '../lib/stacks/tailscale-stack';
-import { CostStack } from '../lib/stacks/cost-stack';
+import { addCostStack } from '../lib/stacks/cost-stack';
+import { MonitoringStack } from '../lib/stacks/monitoring-stack';
 import { Guardrails } from '../lib/aspects/guardrails';
 
 const app = new cdk.App();
@@ -25,6 +26,8 @@ cdk.Aspects.of(app).add(new Guardrails());
 
 // Fail fast — every required value must be set. No silent defaults.
 const cfg = loadAppConfig(app);
+// Optional deploy-time context (-c grafanaAwsAccountId/grafanaExternalId/alertEmail).
+const ops = loadOpsConfig(app);
 const imageTags = loadImageTags(path.join(__dirname, '..'));
 
 const env: cdk.Environment = { account: cfg.account, region: cfg.region };
@@ -134,6 +137,17 @@ const dbAdmin = new DbAdminStack(app, `${cfg.projectName}-dbadmin`, {
 });
 cdk.Tags.of(dbAdmin).add('Service', 'dbadmin');
 
+// Monitoring plumbing for Grafana (no CloudWatch alarms): the ECS lifecycle log
+// (task stops + failed deployments), plus Grafana's read-only role when
+// -c grafanaAwsAccountId/grafanaExternalId are passed. Alert rules live in
+// observability/grafana/.
+const monitoring = new MonitoringStack(app, `${cfg.projectName}-monitoring`, {
+  env,
+  projectName: cfg.projectName,
+  grafana: ops.grafana,
+});
+cdk.Tags.of(monitoring).add('Service', 'monitoring');
+
 // Tailscale subnet router — opt-in, set tailscaleAuthKeyArn in cdk.json context
 // or pass -c tailscaleAuthKeyArn=arn:... at deploy time.
 // See docs/tailscale-db-access.md for the full setup guide.
@@ -148,10 +162,11 @@ if (tailscaleAuthKeyArn) {
   });
 }
 
-// Cost monitoring — CE resources require us-east-1 regardless of project region.
-new CostStack(app, `${cfg.projectName}-cost`, {
-  env: { account: cfg.account, region: 'us-east-1' },
+// Cost monitoring — only when -c alertEmail=<address> is passed (never committed:
+// public repo). Without it the stack is absent from the app; deploys skip it.
+addCostStack(app, {
   projectName: cfg.projectName,
-  alertEmail: 'alerts@example.com',
+  account: cfg.account,
+  alertEmail: ops.alertEmail,
   monthlyBudgetUsd: 50,
 });

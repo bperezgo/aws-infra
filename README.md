@@ -20,6 +20,8 @@ Personal project infrastructure on AWS using CDK TypeScript.
 | `marketing` | marketing-app WhatsApp agent (`whatsapp-agent`) |
 | `console` | marketing-app ops console (`console-api`, which serves `console-web`) |
 | `dbadmin` | On-demand DB admin task and the marketing migrate task |
+| `monitoring` | ECS lifecycle log (task stops, failed deploys) + Grafana's read-only role |
+| `cost` | Budget + cost-anomaly mail — only synthesized with `-c alertEmail=…` |
 
 ## Setup
 
@@ -55,6 +57,37 @@ pnpm cdk deploy --all \
 ```bash
 ./scripts/deploy-service.sh laguna ../laguna-escondida-backend
 ```
+
+## Context flags
+
+Every `-c key=value` the app reads. `cdk.json` sets the first three; pass the rest
+at deploy time (`pnpm cdk deploy -e <stack> -c key=value`). An `=off` flag removes
+the thing it names together with the secrets and env that go with it.
+
+| Context | Stack | Effect |
+|---|---|---|
+| `projectName`, `env`, `githubOwner` | all | from `cdk.json`, validated by `lib/config` |
+| `tailscaleAuthKeyArn` | `tailscale` | include the Tailscale subnet router (needs an SSM AMI lookup) |
+| `grafanaAwsAccountId` + `grafanaExternalId` | `monitoring` | create Grafana's read-only role (both or neither) |
+| `alertEmail` | `cost` | include the cost stack, mailing that address |
+| `lagunaDesiredCount=<n>` | `services` | task count (default 1; 0 parks it) |
+| `lagunaTunnel=off` | `services` | drop laguna's cloudflared sidecar |
+| `lagunaAlloy=off` | `services` | drop laguna's Alloy sidecar and the edge telemetry relay |
+| `lagunaPgMonitor=off` | `services` | drop the Postgres exporter from laguna's Alloy sidecar |
+| `lagunaMcp=off` | `services` | drop the customer MCP sidecar (port 8090) |
+| `lagunaMarketingEvents=off` | `marketing` | stop admitting laguna to the agent's port 8080 |
+| `whatsappAgentDesiredCount=<n>` | `marketing` | task count (default 1; 0 parks it) |
+| `whatsappAgentTunnel=off` | `marketing` | drop the agent's cloudflared sidecar |
+| `whatsappAgentAlloy=off` | `marketing` | drop the agent's Alloy sidecar and its OTLP endpoint (no telemetry) |
+| `whatsappAgentLangfuse=off` | `marketing` | drop the Langfuse trace branch and its keys |
+| `whatsappAgentOrders=off` | `marketing` | stop opening laguna's MCP port (8090) to the agent |
+| `whatsappAgentReadiness=develop` | `marketing` | allow placeholder facts (Meta TEST number only; default `serve`) |
+| `consoleDesiredCount=<n>` | `console` | task count (default 1; 0 parks it) |
+| `consoleTunnel=off` | `console` | drop cloudflared and stop trusting `CF-Connecting-IP` |
+| `consoleAgentApi=off` | `console` | no agent URL or ingress: replying from the console answers 503 |
+| `consoleGoogle=off` | `console` | password sign-in only (no Google client id/secret needed) |
+| `webDesiredCount=<n>` | `web` | task count (default 1; 0 parks it) |
+| `webTunnel=off` | `web` | drop laguna-web's cloudflared sidecar |
 
 ## marketing-app: releases and the ops console
 
@@ -96,3 +129,45 @@ Always deploy with `-e`: without it CDK also deploys the stack's dependencies.
 - **Trace links** stay hidden until `CONSOLE_TRACE_URL` is set (needs the Langfuse
   project id).
 
+
+## Monitoring and alerting (Grafana)
+
+Grafana Cloud is the one place to look and the one thing that pages — there are
+no CloudWatch alarms. AWS-only signals (RDS metrics, container stdout, ECS stop
+events) are read by Grafana's CloudWatch data source through a read-only role.
+Pages (API / WhatsApp agent down 5+ min, RDS storage or CPU credits critical) go
+to the Grafana IRM phone app; everything else is a warning email. Rules, policy
+and synthetic checks live in `observability/grafana/`.
+
+Optional deploy-time context (never put these in `cdk.json` — public repo):
+
+| Context | Effect |
+|---|---|
+| `grafanaAwsAccountId` + `grafanaExternalId` | create `<proj>-grafana-read` in the monitoring stack (both or neither) |
+| `alertEmail` | include the cost stack, mailing that address |
+| `lagunaPgMonitor=off` | drop the Postgres exporter from laguna's Alloy sidecar |
+
+First-time rollout, in order:
+
+```bash
+# 1. Grafana: add a CloudWatch data source with "Grafana Assume Role"; note its
+#    Grafana account ID + external ID.
+# 2. DB monitoring role. The key must exist BEFORE deploying dbadmin/services:
+#    every secret is injected at task start, so a missing key stops the task.
+#    Add PG_MONITOR_DSN to <proj>/laguna/infra:
+#      postgres://pg_monitor_ro:<openssl rand -hex 24>@<rds-endpoint>:5432/main?sslmode=require
+pnpm cdk deploy -e bryan-dev-dbadmin
+./scripts/db/run-sql.sh scripts/db/create-monitor-role.sql
+# 3. AWS side
+pnpm cdk deploy -e bryan-dev-monitoring -c grafanaAwsAccountId=<id> -c grafanaExternalId=<id>
+#    → paste the GrafanaRoleArn output into the data source; Save & test.
+pnpm cdk deploy -e bryan-dev-services       # Alloy gets the Postgres exporter
+pnpm cdk deploy -e bryan-dev-cost -c alertEmail=<address>
+# 4. Grafana IRM integration + phone app (see the header of the script), then:
+GRAFANA_URL=https://<stack>.grafana.net SM_API_URL=https://synthetic-monitoring-api-<region>.grafana.net \
+  ALERT_EMAIL=<address> IRM_CONTACT_POINT='<IRM contact point>' scripts/grafana-alerts.sh
+```
+
+`scripts/grafana-alerts.sh --validate` checks the files without touching Grafana.
+Re-run the script after editing anything in `observability/grafana/`; it is
+idempotent, and it backs up the notification policy tree before replacing it.

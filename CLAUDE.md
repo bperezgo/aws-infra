@@ -79,6 +79,15 @@ the aspect is the broad net; assertions pin the details.
   (`NEXT_PUBLIC_API_URL` is a runtime env, not inlined for the browser). Deploy `-services`
   first when a release changes the API, then `-web`. Own tunnel + `<proj>/laguna-web/infra`.
 - **Tailscale stack is opt-in** via `tailscaleAuthKeyArn` context; it needs an SSM AMI lookup.
+- **Alerting lives in Grafana, not CloudWatch.** Don't add CloudWatch alarms: add a rule to
+  `observability/grafana/alert-rules.json` (`severity` `page`|`warning`, required) and run
+  `scripts/grafana-alerts.sh`. The `-monitoring` stack only holds the ECS lifecycle log and
+  Grafana's read-only role (opt-in: `grafanaAwsAccountId` + `grafanaExternalId`).
+- **Cost stack is opt-in** via `-c alertEmail=…` (public repo: never commit it); offline
+  synth/CI have no cost stack, and that's expected.
+- **`PG_MONITOR_DSN` must exist in `<proj>/laguna/infra`** before deploying `-services` or
+  `-dbadmin` — ECS injects every secret at task start, even for the non-essential Alloy
+  sidecar. Escape hatch: `-c lagunaPgMonitor=off`.
 - Docs under `docs/` are kept local — don't commit them.
 
 ## Not enabled (on purpose)

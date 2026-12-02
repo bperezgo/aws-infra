@@ -116,15 +116,24 @@ export class ServicesStack extends cdk.Stack {
     // these — only Alloy does. Skip the sidecar for a boot test with:
     //   cdk deploy bryan-dev-services -c lagunaAlloy=off
     const alloyEnabled = this.node.tryGetContext('lagunaAlloy') !== 'off';
-    const alloyConfig = fs.readFileSync(
-      path.join(__dirname, '..', '..', 'observability', 'alloy', 'ecs-cloud.alloy'),
-      'utf8',
-    );
+    // Postgres monitoring (grafana-ops-baseline): Alloy's built-in postgres
+    // exporter reads the shared RDS stats as `pg_monitor_ro`. Its DSN is a fourth
+    // key in laguna/infra, PG_MONITOR_DSN — ECS injects every secret at task
+    // start, so the key MUST exist before deploy or the whole task fails to start
+    // (even though Alloy is non-essential). Skip with -c lagunaPgMonitor=off.
+    const pgMonitorEnabled = alloyEnabled && this.node.tryGetContext('lagunaPgMonitor') !== 'off';
+    const alloyDir = path.join(__dirname, '..', '..', 'observability', 'alloy');
+    const alloyConfig =
+      fs.readFileSync(path.join(alloyDir, 'ecs-cloud.alloy'), 'utf8') +
+      (pgMonitorEnabled ? '\n' + fs.readFileSync(path.join(alloyDir, 'ecs-cloud-postgres.alloy'), 'utf8') : '');
     const alloySecrets = alloyEnabled
       ? {
           GRAFANA_CLOUD_OTLP_ENDPOINT: ecs.Secret.fromSecretsManager(lagunaInfraSecret, 'GRAFANA_CLOUD_OTLP_ENDPOINT'),
           GRAFANA_CLOUD_OTLP_USER: ecs.Secret.fromSecretsManager(lagunaInfraSecret, 'GRAFANA_CLOUD_OTLP_USER'),
           GRAFANA_CLOUD_OTLP_TOKEN: ecs.Secret.fromSecretsManager(lagunaInfraSecret, 'GRAFANA_CLOUD_OTLP_TOKEN'),
+          ...(pgMonitorEnabled
+            ? { PG_MONITOR_DSN: ecs.Secret.fromSecretsManager(lagunaInfraSecret, 'PG_MONITOR_DSN') }
+            : {}),
         }
       : undefined;
 

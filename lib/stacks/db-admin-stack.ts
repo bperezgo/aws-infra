@@ -152,6 +152,17 @@ export class DbAdminStack extends cdk.Stack {
           ),
           'DB_PASSWORD',
         ),
+        // For scripts/db/create-monitor-role.sql: pg_monitor_ro's password is read
+        // out of the SAME DSN laguna's Alloy sidecar connects with, so they can't
+        // drift. The key must exist in laguna/infra or this task fails to start.
+        PG_MONITOR_DSN: ecs.Secret.fromSecretsManager(
+          secretsmanager.Secret.fromSecretNameV2(
+            this,
+            'LagunaInfraSecret',
+            `${projectName}/laguna/infra`,
+          ),
+          'PG_MONITOR_DSN',
+        ),
       },
       // Harmless default (a connectivity check); run-sql.sh overrides this.
       command: ['psql', '-c', 'SELECT 1'],

@@ -30,6 +30,23 @@ describe('DbAdminStack — personal login role', () => {
   });
 });
 
+// grafana-ops-baseline: create-monitor-role.sql sets pg_monitor_ro's password
+// from the SAME DSN Alloy connects with, so the two can never disagree.
+describe('DbAdminStack — monitoring role', () => {
+  const { template } = synthDbAdmin();
+
+  test('admin task reads PG_MONITOR_DSN from the laguna infra secret', () => {
+    const c = Object.values(template.findResources('AWS::ECS::TaskDefinition'))
+      .flatMap((td) => (td as any).Properties.ContainerDefinitions as ContainerDef[])
+      .find((x) => x.Name === 'dbadmin');
+    const s = (c?.Secrets ?? []).find((x) => x.Name === 'PG_MONITOR_DSN');
+    assert.ok(s, 'PG_MONITOR_DSN not injected');
+    const from = JSON.stringify(s.ValueFrom);
+    assert.match(from, /:secret:bryan-test\/laguna\/infra/);
+    assert.match(from, /:PG_MONITOR_DSN::/);
+  });
+});
+
 // agent-catalog D14: the catalog import is a one-off task run after migrations
 // and before the services roll, from the release's catalog-import image.
 describe('DbAdminStack — marketing catalog import', () => {
