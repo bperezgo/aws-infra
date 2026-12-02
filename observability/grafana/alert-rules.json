@@ -4,7 +4,7 @@
     "severity: 'page' -> Grafana IRM (phone, breaks DND); 'warning' -> email. The script refuses to apply a rule without one.",
     "source: 'prometheus' (Grafana Cloud Mimir: app metrics, postgres exporter, synthetic probe_success), 'cloudwatch' (RDS instance metrics), 'cloudwatch-logs' (Logs Insights; must end in stats ... by bin()).",
     "condition: the query is reduced with `reducer`, then compared `op` (gt|lt) to `threshold`. ${PROJECT} is substituted at apply time.",
-    "laguna's scrape lands in Mimir as job=\"prometheus.scrape.app\" (Alloy's default job name for prometheus.scrape \"app\"); confirm in Explore after first apply."
+    "laguna's scrape lands in Mimir as job=\"prometheus.scrape.app\" (Alloy's default job name for prometheus.scrape \"app\"), confirmed 2026-12-02; the postgres exporter lands as job=\"integrations/postgres\", so pg_* rules must not filter on job."
   ],
   "folder": { "uid": "ops-baseline", "title": "Ops baseline" },
   "intervalSeconds": 60,
