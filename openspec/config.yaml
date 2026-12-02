@@ -1,0 +1,24 @@
+schema: spec-driven
+
+# Constraints an agent can't infer from the code alone. CLAUDE.md has the full guide.
+context: |
+  This repository is PUBLIC. Never put real AWS account IDs, secret values, emails,
+  or customer data in any artifact; use the placeholder account 123456789012.
+  Only openspec/specs/ is committed; openspec/changes/ stays local (gitignored).
+  Infra is cost-optimized on purpose: no NAT gateways (VPC endpoints instead),
+  Fargate Spot by default, single-AZ RDS, cloudflared tunnels for ingress.
+  Deploys are manual and release-driven (image-tags.json, vX.Y.Z, never latest).
+
+rules:
+  design:
+    - State the deploy order across stacks and any out-of-band steps (secrets, migrations, DNS)
+    - Call out cost impact of any new AWS resource
+  tasks:
+    - For every requirement, the first task writes a red assertion test in test/*.test.ts, then the CDK change
+    - Include a task to run pnpm typecheck, pnpm test and an offline synth (Guardrails aspect)
+    - Never include git commit or pnpm deploy as tasks the agent runs; list deploys as manual steps for the user
+
+operations:
+  apply:
+    guidance:
+      - Don't git commit or push; leave changes in the working tree for review

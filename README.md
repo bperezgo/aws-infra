@@ -150,6 +150,10 @@ Always deploy with `-e`: without it CDK also deploys the stack's dependencies.
   The secrets are read when a task starts: after changing one, force a new deployment.
 - **Trace links** stay hidden until `CONSOLE_TRACE_URL` is set (needs the Langfuse
   project id).
+- **Grafana → Langfuse:** `GRAFANA_URL=https://<stack>.grafana.net scripts/grafana-langfuse-link.sh`
+  adds *Open in Langfuse* to every span in Grafana Cloud's trace view (the same
+  trace id, in the project whatsapp-agent exports to). It prompts for a Grafana
+  service account token (Admin), and prints the `CONSOLE_TRACE_URL` value too.
 
 
 ## Monitoring and alerting (Grafana)
