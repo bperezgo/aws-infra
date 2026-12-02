@@ -5,10 +5,10 @@
 //
 // Reads the shared RDS instance's statistics (connections per database/state,
 // max_connections, locks, database sizes, transaction rates, pg_stat_statements)
-// as role `pg_monitor_ro` (GRANT pg_monitor only: stats views, no table data).
+// as role `monitor_ro` (GRANT pg_monitor only: stats views, no table data).
 // Created by scripts/db/create-monitor-role.sql. The DSN comes from the
 // PG_MONITOR_DSN key in <project>/laguna/infra, injected only into this sidecar:
-//   postgres://pg_monitor_ro:<pw>@<rds-endpoint>:5432/main?sslmode=require
+//   postgres://monitor_ro:<pw>@<rds-endpoint>:5432/main?sslmode=require
 //
 // Feeds the "app" pipeline (this service's own telemetry), NEVER the edge relay.
 // One connection, scraped every 60 s: small next to the 256 MiB cap shared with

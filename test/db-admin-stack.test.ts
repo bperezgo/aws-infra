@@ -30,7 +30,7 @@ describe('DbAdminStack — personal login role', () => {
   });
 });
 
-// grafana-ops-baseline: create-monitor-role.sql sets pg_monitor_ro's password
+// grafana-ops-baseline: create-monitor-role.sql sets monitor_ro's password
 // from the SAME DSN Alloy connects with, so the two can never disagree.
 describe('DbAdminStack — monitoring role', () => {
   const { template } = synthDbAdmin();

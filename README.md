@@ -155,7 +155,7 @@ First-time rollout, in order:
 # 2. DB monitoring role. The key must exist BEFORE deploying dbadmin/services:
 #    every secret is injected at task start, so a missing key stops the task.
 #    Add PG_MONITOR_DSN to <proj>/laguna/infra:
-#      postgres://pg_monitor_ro:<openssl rand -hex 24>@<rds-endpoint>:5432/main?sslmode=require
+#      postgres://monitor_ro:<openssl rand -hex 24>@<rds-endpoint>:5432/main?sslmode=require
 pnpm cdk deploy -e bryan-dev-dbadmin
 ./scripts/db/run-sql.sh scripts/db/create-monitor-role.sql
 # 3. AWS side

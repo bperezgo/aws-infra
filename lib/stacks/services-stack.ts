@@ -117,7 +117,7 @@ export class ServicesStack extends cdk.Stack {
     //   cdk deploy bryan-dev-services -c lagunaAlloy=off
     const alloyEnabled = this.node.tryGetContext('lagunaAlloy') !== 'off';
     // Postgres monitoring (grafana-ops-baseline): Alloy's built-in postgres
-    // exporter reads the shared RDS stats as `pg_monitor_ro`. Its DSN is a fourth
+    // exporter reads the shared RDS stats as `monitor_ro`. Its DSN is a fourth
     // key in laguna/infra, PG_MONITOR_DSN — ECS injects every secret at task
     // start, so the key MUST exist before deploy or the whole task fails to start
     // (even though Alloy is non-essential). Skip with -c lagunaPgMonitor=off.
