@@ -58,7 +58,7 @@ export class CiStack extends cdk.Stack {
     });
 
     // marketing-app: one role pushing every release image (agent, migrations,
-    // console).
+    // console, catalog import).
     this.marketingPushRole = this.makePushRole({
       id: 'MarketingPushRole',
       roleName: 'gha-marketing-ecr-push',
@@ -74,6 +74,7 @@ export class CiStack extends cdk.Stack {
         ecr.whatsappAgent.repositoryArn,
         ecr.marketingMigrations.repositoryArn,
         ecr.consoleApi.repositoryArn,
+        ecr.catalogImport.repositoryArn,
       ],
     });
 

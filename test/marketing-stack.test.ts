@@ -308,8 +308,8 @@ describe('MarketingStack — escape hatches', () => {
 describe('EcrStack — marketing repos', () => {
   const { template } = synthEcr();
 
-  test('whatsapp-agent and marketing-migrations repos are retained', () => {
-    for (const name of ['whatsapp-agent', 'marketing-migrations']) {
+  test('marketing-app release repos are retained', () => {
+    for (const name of ['whatsapp-agent', 'marketing-migrations', 'console-api', 'catalog-import']) {
       template.hasResource('AWS::ECR::Repository', {
         Properties: Match.objectLike({ RepositoryName: name }),
         DeletionPolicy: 'Retain',

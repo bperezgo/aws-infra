@@ -187,6 +187,36 @@ export class DbAdminStack extends cdk.Stack {
       logging: ecs.LogDrivers.awsLogs({ logGroup, streamPrefix: 'migrate' }),
     });
 
+    // marketing-app agent catalog import (agent-catalog design D14): the
+    // release's catalog/ baked into the catalog-import image, same tag as
+    // whatsapp-agent. Idempotent and mandatory: run it with
+    // scripts/db/catalog-import.sh AFTER migrate-marketing.sh and BEFORE rolling
+    // -marketing/-console (first with -dry-run). Connects as the owner: the
+    // catalog tables are read-only to the app and console roles. The image's
+    // entrypoint carries -dir/-agents; the script appends flags as the command.
+    // Distroless and one-off, so no health check.
+    const catalogImportTaskDef = new ecs.FargateTaskDefinition(
+      this,
+      'MarketingCatalogImportTaskDef',
+      { cpu: 256, memoryLimitMiB: 512 },
+    );
+    catalogImportTaskDef.addContainer('catalog-import', {
+      image: ecs.ContainerImage.fromEcrRepository(
+        ecr.catalogImport,
+        imageTags.whatsappAgent,
+      ),
+      environment: {
+        // lib/pq/pgx read the password from PGPASSWORD, so the URL carries none.
+        DATABASE_URL:
+          `postgres://${MARKETING_OWNER_ROLE}@${database.dbInstanceEndpointAddress}:` +
+          `${database.dbInstanceEndpointPort}/${MARKETING_DB}?sslmode=require`,
+      },
+      secrets: {
+        PGPASSWORD: ecs.Secret.fromSecretsManager(marketingOwnerSecret, 'DB_PASSWORD'),
+      },
+      logging: ecs.LogDrivers.awsLogs({ logGroup, streamPrefix: 'catalog-import' }),
+    });
+
     // Consumed by scripts/db/run-sql.sh to launch the one-off task.
     new cdk.CfnOutput(this, 'ClusterName', { value: cluster.clusterName });
     new cdk.CfnOutput(this, 'TaskDefArn', { value: taskDef.taskDefinitionArn });
@@ -199,6 +229,9 @@ export class DbAdminStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'LogGroupName', { value: logGroup.logGroupName });
     new cdk.CfnOutput(this, 'MarketingMigrateTaskDefArn', {
       value: migrateTaskDef.taskDefinitionArn,
+    });
+    new cdk.CfnOutput(this, 'MarketingCatalogImportTaskDefArn', {
+      value: catalogImportTaskDef.taskDefinitionArn,
     });
   }
 }

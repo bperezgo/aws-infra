@@ -40,6 +40,7 @@ export class EcrStack extends cdk.Stack {
   public readonly whatsappAgent: ecr.Repository;
   public readonly marketingMigrations: ecr.Repository;
   public readonly consoleApi: ecr.Repository;
+  public readonly catalogImport: ecr.Repository;
   public readonly lagunaWeb: ecr.Repository;
 
   constructor(scope: Construct, id: string, props: EcrStackProps) {
@@ -64,6 +65,11 @@ export class EcrStack extends cdk.Stack {
     // marketing-app's operations console: console-api with the built console-web.
     this.consoleApi = new ecr.Repository(this, 'ConsoleApiRepo', {
       repositoryName: 'console-api',
+      ...RELEASE_REPO_PROPS,
+    });
+    // marketing-app's agent catalog importer, run as a one-off task after migrations.
+    this.catalogImport = new ecr.Repository(this, 'CatalogImportRepo', {
+      repositoryName: 'catalog-import',
       ...RELEASE_REPO_PROPS,
     });
 

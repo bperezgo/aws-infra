@@ -69,8 +69,11 @@ the aspect is the broad net; assertions pin the details.
   Cloud Map instance only turns healthy via a health check, and ECS (so
   CloudFormation) waits on it — a 3h hang, then rollback.
 - **marketing-app migrations run before the service rolls**: bump tag → deploy
-  `-dbadmin` → `scripts/db/migrate-marketing.sh` → deploy `-marketing`. The ops console
-  (`-console`, its own `consoleApi` tag) follows the same rule: migrate first.
+  `-dbadmin` → `scripts/db/migrate-marketing.sh` → `scripts/db/catalog-import.sh -dry-run`
+  → `scripts/db/catalog-import.sh` → deploy `-marketing`. The ops console
+  (`-console`, its own `consoleApi` tag) follows the same rule: migrate first. The
+  catalog import (agent-catalog D14) is mandatory and idempotent; it uses the
+  `catalog-import` image at the `whatsappAgent` tag and connects as the owner.
 - **laguna's UI runs here** (`-web` stack, `laguna-web` ECR repo, `lagunaWeb` tag; was Netlify).
   Same `v*` release tag as laguna, own key. It only calls laguna server-side over Cloud Map
   (`NEXT_PUBLIC_API_URL` is a runtime env, not inlined for the browser). Deploy `-services`

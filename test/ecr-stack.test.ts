@@ -8,8 +8,15 @@ describe('EcrStack — release tag integrity', () => {
   const { template } = synthEcr();
   const repos = Object.values(template.findResources('AWS::ECR::Repository')) as any[];
 
-  test('owns the five service repos', () => {
-    assert.equal(repos.length, 5);
+  test('owns the six release repos', () => {
+    assert.deepEqual(repos.map((r) => r.Properties.RepositoryName).sort(), [
+      'catalog-import',
+      'console-api',
+      'laguna-escondida',
+      'laguna-web',
+      'marketing-migrations',
+      'whatsapp-agent',
+    ]);
   });
 
   test('every repo has IMMUTABLE tags, so a released tag cannot be re-pointed', () => {
