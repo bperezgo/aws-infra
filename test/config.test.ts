@@ -3,9 +3,8 @@ import { describe, test } from 'node:test';
 import * as cdk from 'aws-cdk-lib';
 import { loadOpsConfig } from '../lib/config';
 
-// Optional, deploy-time-only ops context (grafana-ops-baseline). The repo is
-// public, so none of these live in cdk.json; absent means "feature off", and a
-// partial or malformed value fails synth instead of deploying something half-wired.
+// The repo is public, so ops context never lives in cdk.json: absent means feature
+// off; partial or malformed fails synth instead of deploying something half-wired.
 const load = (context: Record<string, unknown>) => loadOpsConfig(new cdk.App({ context }));
 
 describe('loadOpsConfig — Grafana access', () => {

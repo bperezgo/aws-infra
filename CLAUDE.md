@@ -30,6 +30,23 @@ Bypass the hook only in emergencies: `git commit --no-verify`.
 uncommitted in the working tree so they can be reviewed with `git diff` first; when the
 work is done, summarize what changed and ask. Approval covers that one commit only.
 
+## Code style: self-explaining code, minimal comments
+
+The code should be readable on its own. Express intent through names (constants,
+variables, helpers, context flags), not prose.
+
+- **Don't add a comment that restates the code** (`// Grant laguna DB access` above
+  `grantConnect`), section banners (`// --- Laguna ---`), or history/changelog notes
+  ("Phase 1", "since v1.2.8", "was Netlify"): git log and `docs/` hold those.
+- **Don't add unnecessary code** either: no speculative options, unused props, or
+  defensive branches for cases that can't happen.
+- **Do comment the non-obvious *why*** in one or two lines: an AWS/ECS gotcha, a
+  hard external constraint, or a value whose reason can't be named (e.g. "RDS
+  defaults `rds.force_ssl=1`", "SG descriptions reject `>`").
+- Runbooks (create-secret commands, deploy order) belong in this file or `docs/`, not
+  in stack code. Assertion test names already say what they check; don't repeat it
+  in a comment.
+
 ## Rules the Guardrails aspect enforces (`lib/aspects/guardrails.ts`)
 
 These fail `cdk synth` app-wide — write compliant code the first time:

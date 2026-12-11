@@ -7,8 +7,7 @@ const CLUSTER_ARN = `arn:aws:ecs:us-east-1:123456789012:cluster/${TEST_PROJECT}-
 const SERVICE_ARN_PREFIX = `arn:aws:ecs:us-east-1:123456789012:service/${TEST_PROJECT}-cluster/`;
 const LIFECYCLE_GROUP = `/aws/events/${TEST_PROJECT}/ecs-lifecycle`;
 
-// spec: observability/ecs-lifecycle-events. ECS forgets stopped tasks after ~1h;
-// these rules keep "why did laguna restart" answerable (and alertable) for 30 days.
+// ECS forgets stopped tasks after ~1h; these rules keep restarts answerable for 30 days.
 describe('MonitoringStack — ECS lifecycle events', () => {
   const { template } = synthMonitoring();
 
@@ -81,9 +80,6 @@ describe('MonitoringStack — ECS lifecycle events', () => {
   });
 });
 
-// spec: observability/grafana-aws-access. Grafana reads AWS-only signals; it
-// must never be able to change anything, and only Grafana (with our external ID)
-// can assume the role.
 describe('MonitoringStack — Grafana read-only role', () => {
   const GRAFANA = { awsAccountId: '008923505280', externalId: 'ext-abc-123' };
   const { template } = synthMonitoring(GRAFANA);

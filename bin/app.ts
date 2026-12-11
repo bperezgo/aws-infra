@@ -19,14 +19,9 @@ import { Guardrails } from '../lib/aspects/guardrails';
 
 const app = new cdk.App();
 
-// Enforcement layer — turns the rules documented in the stack comments into
-// synth-time errors (RETAIN on stateful stores, no NAT, private+encrypted S3/RDS).
-// A violation fails `cdk synth`, which fails the pre-commit hook and CI.
 cdk.Aspects.of(app).add(new Guardrails());
 
-// Fail fast — every required value must be set. No silent defaults.
 const cfg = loadAppConfig(app);
-// Optional deploy-time context (-c grafanaAwsAccountId/grafanaExternalId/alertEmail).
 const ops = loadOpsConfig(app);
 const imageTags = loadImageTags(path.join(__dirname, '..'));
 
@@ -77,8 +72,6 @@ const services = new ServicesStack(app, `${cfg.projectName}-services`, {
 });
 cdk.Tags.of(services).add('Service', 'services');
 
-// marketing-app (WhatsApp agent). Own stack so its deploys never touch laguna.
-// Run its migrations (scripts/db/migrate-marketing.sh) before deploying a new tag.
 const marketing = new MarketingStack(app, `${cfg.projectName}-marketing`, {
   env,
   projectName: cfg.projectName,
@@ -93,8 +86,6 @@ const marketing = new MarketingStack(app, `${cfg.projectName}-marketing`, {
 });
 cdk.Tags.of(marketing).add('Service', 'marketing');
 
-// marketing-app operations console (console-api + console-web). Own stack so its
-// deploys never roll the agent. Same rule: migrate before deploying a new tag.
 const consoleStack = new ConsoleStack(app, `${cfg.projectName}-console`, {
   env,
   projectName: cfg.projectName,
@@ -109,8 +100,6 @@ const consoleStack = new ConsoleStack(app, `${cfg.projectName}-console`, {
 });
 cdk.Tags.of(consoleStack).add('Service', 'console');
 
-// laguna's operations UI (Next.js), replacing the Netlify site. Own stack so a UI
-// deploy never rolls the backend; it calls laguna over the VPC.
 const web = new LagunaWebStack(app, `${cfg.projectName}-web`, {
   env,
   projectName: cfg.projectName,
@@ -123,8 +112,6 @@ const web = new LagunaWebStack(app, `${cfg.projectName}-web`, {
 });
 cdk.Tags.of(web).add('Service', 'web');
 
-// On-demand DB admin task (create databases/roles, import dumps) run from inside
-// the VPC. Defines a runnable task only — trigger it with scripts/db/run-sql.sh.
 const dbAdmin = new DbAdminStack(app, `${cfg.projectName}-dbadmin`, {
   env,
   projectName: cfg.projectName,
@@ -137,10 +124,6 @@ const dbAdmin = new DbAdminStack(app, `${cfg.projectName}-dbadmin`, {
 });
 cdk.Tags.of(dbAdmin).add('Service', 'dbadmin');
 
-// Monitoring plumbing for Grafana (no CloudWatch alarms): the ECS lifecycle log
-// (task stops + failed deployments), plus Grafana's read-only role when
-// -c grafanaAwsAccountId/grafanaExternalId are passed. Alert rules live in
-// observability/grafana/.
 const monitoring = new MonitoringStack(app, `${cfg.projectName}-monitoring`, {
   env,
   projectName: cfg.projectName,
@@ -148,9 +131,7 @@ const monitoring = new MonitoringStack(app, `${cfg.projectName}-monitoring`, {
 });
 cdk.Tags.of(monitoring).add('Service', 'monitoring');
 
-// Tailscale subnet router — opt-in, set tailscaleAuthKeyArn in cdk.json context
-// or pass -c tailscaleAuthKeyArn=arn:... at deploy time.
-// See docs/tailscale-db-access.md for the full setup guide.
+// Opt-in: needs a live SSM AMI lookup, so offline synth leaves it out.
 const tailscaleAuthKeyArn = app.node.tryGetContext('tailscaleAuthKeyArn') as string | undefined;
 if (tailscaleAuthKeyArn) {
   new TailscaleStack(app, `${cfg.projectName}-tailscale`, {
@@ -162,8 +143,6 @@ if (tailscaleAuthKeyArn) {
   });
 }
 
-// Cost monitoring — only when -c alertEmail=<address> is passed (never committed:
-// public repo). Without it the stack is absent from the app; deploys skip it.
 addCostStack(app, {
   projectName: cfg.projectName,
   account: cfg.account,

@@ -1,31 +1,22 @@
 #!/usr/bin/env bash
 #
-# Import a DigitalOcean pg_dump into the private RDS `laguna_escondida` database,
-# via the in-VPC bryan-dev-dbadmin Fargate task. This is the counterpart to
-# run-sql.sh: run-sql.sh injects small SQL through the task command; a real data
-# dump is far too big for that (ECS run-task overrides cap ~8 KB), so we hand the
-# task a short-lived S3 PRESIGNED URL and let it stream the dump with wget and pipe
-# it into pg_restore — no IAM/image change, and the dump bytes never touch the CLI.
+# Import a pg_dump into the private RDS `laguna_escondida` database via the dbadmin
+# task. A dump is far too big for run-task overrides (~8 KB), so the task streams it
+# from an S3 presigned URL into pg_restore.
 #
 # The dump must be data-only + custom format:
 #   pg_dump -Fc --data-only --no-owner \
 #     --exclude-table-data='<migration table>' "$DO_CONN" -f laguna.dump
 #
-# Restore runs as master dbadmin (from the RDS secret, already wired into the task):
-#   - PGOPTIONS session_replication_role=replica  -> skip FK-order checks during load
-#     (dbadmin is rds_superuser, which RDS permits to set this).
-#   - --role=laguna_app  -> SET ROLE to the table owner so INSERTs are allowed and
-#     objects stay owned correctly. dbadmin is a member of laguna_app.
-#   - --no-owner --data-only  -> load rows only, into the app-migrated schema.
+# Restores as dbadmin with session_replication_role=replica (skips FK-order checks;
+# RDS allows it for rds_superuser) and --role=laguna_app so objects stay owned correctly.
 #
 # Usage:
 #   scripts/db/import-dump.sh s3://my-bucket/tmp/laguna.dump   # presigns for you
 #   scripts/db/import-dump.sh 'https://…already-presigned…'    # use a URL directly
 #
-# Prereqs:
-#   - pnpm cdk deploy bryan-dev-dbadmin        (once, to create the task)
-#   - scripts/db/run-sql.sh scripts/db/truncate-data.sql   (empty target tables)
-#   - app scaled to 0 (no writers) during the import
+# Prereqs: `pnpm cdk deploy bryan-dev-dbadmin`; target tables emptied with
+# scripts/db/run-sql.sh scripts/db/truncate-data.sql; app scaled to 0 during the import.
 set -euo pipefail
 
 REGION="${AWS_REGION:-us-east-1}"
@@ -34,7 +25,6 @@ DB="${TARGET_DB:-laguna_escondida}"
 DB_ROLE="${DB_ROLE:-laguna_app}"
 SRC="${1:?usage: import-dump.sh <s3://bucket/key | presigned-url>}"
 
-# An s3:// URI is turned into a presigned GET URL the task can wget (valid 1h).
 if [[ "$SRC" == s3://* ]]; then
   echo "==> Presigning $SRC (valid 3600s)..."
   URL="$(aws s3 presign "$SRC" --expires-in 3600 --region "$REGION")"
@@ -57,9 +47,8 @@ SG="$(printf '%s' "$OUTPUTS_JSON" | get_output AdminSecurityGroupId)"
 SUBNETS="$(printf '%s' "$OUTPUTS_JSON" | get_output PublicSubnetIds)"
 LOG_GROUP="$(printf '%s' "$OUTPUTS_JSON" | get_output LogGroupName)"
 
-# Container command: download the dump, then pg_restore data-only as laguna_app.
-# The URL is passed as $0 to `sh -c` (like run-sql.sh) so there is zero quoting to
-# get wrong. PGHOST/PGPORT/PGUSER/PGPASSWORD/PGSSLMODE all come from the task def.
+# The URL is passed as $0 to `sh -c` so there is no quoting to get wrong.
+# PGHOST/PGPORT/PGUSER/PGPASSWORD/PGSSLMODE come from the task def.
 CMD='set -e
 wget -O /tmp/laguna.dump "$0"
 echo "downloaded $(wc -c < /tmp/laguna.dump) bytes"

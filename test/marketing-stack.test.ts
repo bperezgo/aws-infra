@@ -10,12 +10,6 @@ import {
   synthMarketing,
 } from './support/harness';
 
-// The whatsapp-agent (marketing-app repo) lives in its own stack so deploying it
-// never touches laguna. Its image is DISTROLESS, its DB access goes through
-// grant-holder roles defined by the app's migrations, and its telemetry fans out
-// through Alloy to Grafana Cloud and Langfuse. These tests pin the
-// details that would otherwise only show up as a failed boot or a leaked secret.
-
 type ContainerDef = {
   Name: string;
   Environment?: Array<{ Name: string; Value: unknown }>;
@@ -77,15 +71,13 @@ describe('MarketingStack — whatsapp-agent service', () => {
   });
 
   test('is registered in Cloud Map as whatsapp-agent, for console-api', () => {
-    // console-api calls its internal API at http://whatsapp-agent.<ns>:8080.
-    // The registration only turns healthy through the container health check,
-    // so the two go together: without the check every deploy hangs (CLAUDE.md).
+    // The Cloud Map registration only turns healthy via the container health check;
+    // without one every deploy hangs (CLAUDE.md).
     template.resourceCountIs('AWS::ServiceDiscovery::Service', 1);
     template.hasResourceProperties('AWS::ServiceDiscovery::Service', { Name: 'whatsapp-agent' });
     template.hasResourceProperties('AWS::ECS::Service', {
       ServiceRegistries: Match.arrayWith([Match.objectLike({ RegistryArn: Match.anyValue() })]),
     });
-    // The health check itself: 'app health check runs the binary itself'.
   });
 
   test('task def is 256 CPU / 1024 MB with sidecars', () => {
@@ -107,7 +99,6 @@ describe('MarketingStack — whatsapp-agent service', () => {
     const url = literal(envOf(app).DATABASE_URL);
     assert.match(url, /postgres:\/\/marketing_svc@/);
     assert.match(url, /\/marketing\?sslmode=require/);
-    // No "user:password@" form — the password is never in the URL.
     assert.doesNotMatch(url, /marketing_svc:/);
     assert.ok(secretNames(app).includes('PGPASSWORD'));
   });
@@ -127,9 +118,8 @@ describe('MarketingStack — whatsapp-agent service', () => {
   });
 
   test('model tuning and staff escalation number come from the app secret', () => {
-    // Optional to the app but set in the secret: a key the task def doesn't name
-    // never reaches the container (escalations silently fell back to the public
-    // contact).
+    // A secret key the task def doesn't name never reaches the container
+    // (escalations once silently fell back to the public contact).
     const app = container(template, 'app');
     const env = envOf(app);
     for (const name of ['CLAUDE_MODEL', 'CLAUDE_EFFORT', 'STAFF_WHATSAPP_LAGUNA_ESCONDIDA']) {
@@ -145,7 +135,7 @@ describe('MarketingStack — whatsapp-agent service', () => {
   });
 
   test('signs staff device alerts with the VAPID keys, from the secret', () => {
-    // marketing-app v0.0.10: web push on handoffs. Unset, no device is alerted.
+    // Unset, no device is alerted.
     const app = container(template, 'app');
     const env = envOf(app);
     for (const name of ['WEBPUSH_VAPID_PRIVATE_KEY', 'WEBPUSH_VAPID_PUBLIC_KEY', 'WEBPUSH_SUBJECT']) {
@@ -245,8 +235,6 @@ describe('MarketingStack — whatsapp-agent service', () => {
   });
 
   test('no static orders env: tool servers live in the console DB', () => {
-    // v0.0.7+ reads tool-server URLs and sealed tokens from the database; the old
-    // ORDERS_MCP_* env is dead.
     const app = container(template, 'app');
     assert.ok(!Object.keys(envOf(app)).some((k) => k.startsWith('ORDERS_MCP')));
     assert.ok(!secretNames(app).some((k) => k.startsWith('ORDERS_MCP')));
@@ -310,11 +298,8 @@ describe('MarketingStack — escape hatches', () => {
 });
 
 describe('MarketingStack — rendered Alloy config is pinned', () => {
-  // The fixtures were captured before the config moved to the shared
-  // otlp-forward.alloy. Comments are now stripped at render time (so editing
-  // them never rolls the service), but every directive line must match the
-  // pre-change capture, in order: whatsapp-agent's pipeline is unchanged.
-  // Regenerate the fixtures only for an intended pipeline change.
+  // The fixtures predate the shared otlp-forward.alloy: directive lines must still match
+  // them in order. Regenerate only for an intended pipeline change.
   const directives = (cfg: string) =>
     cfg.split('\n').filter((l) => l.trim() !== '' && !/^\s*\/\//.test(l));
   const fixture = (name: string) =>
@@ -419,9 +404,8 @@ describe('DbAdminStack — marketing migrations task', () => {
   });
 });
 
-// laguna posts order/reservation events to the agent's /backend/* endpoints, by Cloud
-// Map name, inside the VPC. The agent's task SG takes no inbound traffic otherwise, so
-// without this rule the events time out and expire after 72 hours.
+// The agent's task SG takes no other inbound traffic: without this rule laguna's
+// /backend/* events time out and expire after 72 hours.
 describe('MarketingStack — laguna events into the agent', () => {
   test('opens the agent (8080) to laguna only', () => {
     const { template } = synthMarketing();

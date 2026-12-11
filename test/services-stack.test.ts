@@ -3,10 +3,6 @@ import { describe, test } from 'node:test';
 import { Match } from 'aws-cdk-lib/assertions';
 import { synthServices } from './support/harness';
 
-// The laguna service is where the Path-B observability services (Loki/Grafana/
-// Prometheus) will eventually be modeled the same way. These tests lock in the
-// cost + fail-fast + boot-correctness invariants baked into services-stack.ts and
-// the EcsService construct, so a refactor can't silently regress them.
 describe('ServicesStack — laguna', () => {
   const { template } = synthServices();
 
@@ -29,7 +25,6 @@ describe('ServicesStack — laguna', () => {
   });
 
   test('task def is 256 CPU / 1024 MB (tunnel sidecar doubles memory)', () => {
-    // hasTunnel === true here (cfTunnelTokenSecret is wired), so memory 512 -> 1024.
     template.hasResourceProperties('AWS::ECS::TaskDefinition', {
       Cpu: '256',
       Memory: '1024',
@@ -37,9 +32,8 @@ describe('ServicesStack — laguna', () => {
   });
 
   test('app container runs cloud mode over SSL and health-checks /api/health', () => {
-    // Assert each env var independently: Match.arrayWith is order-sensitive, and
-    // the container emits these in a different order than we'd list them. A
-    // single-element arrayWith just checks presence, so it's robust to reordering.
+    // Match.arrayWith is order-sensitive: one single-element arrayWith per var checks
+    // presence regardless of the order the container emits them in.
     const appEnvHas = (entry: { Name: string; Value: string }) =>
       template.hasResourceProperties('AWS::ECS::TaskDefinition', {
         ContainerDefinitions: Match.arrayWith([
@@ -72,8 +66,7 @@ describe('ServicesStack — laguna', () => {
   });
 
   test('ships a Grafana Alloy telemetry sidecar that is non-essential', () => {
-    // Non-essential is the invariant that matters: a telemetry outage (Alloy
-    // crash/OOM) must never take the app container — and thus the service — down.
+    // A telemetry outage (Alloy crash/OOM) must never take the service down.
     template.hasResourceProperties('AWS::ECS::TaskDefinition', {
       ContainerDefinitions: Match.arrayWith([
         Match.objectLike({ Name: 'alloy', Essential: false }),
@@ -82,10 +75,8 @@ describe('ServicesStack — laguna', () => {
   });
 
   test('alloy sidecar health-checks its own /-/ready endpoint', () => {
-    // The Alloy image ships bash but NO wget/curl, so the check hits the built-in
-    // readiness endpoint on 127.0.0.1:12345 over bash's /dev/tcp (verified in prod).
-    // Alloy is non-essential, so an UNHEALTHY result is visibility only — it flips
-    // the ECS health field off UNKNOWN but never triggers task replacement.
+    // The Alloy image has bash but no wget/curl, hence /dev/tcp. Non-essential, so
+    // UNHEALTHY is visibility only and never replaces the task.
     template.hasResourceProperties('AWS::ECS::TaskDefinition', {
       ContainerDefinitions: Match.arrayWith([
         Match.objectLike({
@@ -99,10 +90,8 @@ describe('ServicesStack — laguna', () => {
   });
 
   test('cloudflared pins its metrics port so /ready is deterministic', () => {
-    // The cloudflared image is DISTROLESS (no shell, no HTTP client) so it can't run
-    // a native ECS container healthcheck. Pinning --metrics makes its /ready endpoint
-    // land on a fixed port instead of a random one, so a neighbor container (shared
-    // netns) — or a devops agent via ECS Exec — can probe tunnel readiness.
+    // cloudflared is distroless (no ECS health check possible); a fixed --metrics port
+    // lets a neighbor container or ECS Exec probe /ready.
     template.hasResourceProperties('AWS::ECS::TaskDefinition', {
       ContainerDefinitions: Match.arrayWith([
         Match.objectLike({
@@ -175,15 +164,8 @@ describe('ServicesStack — laguna', () => {
 });
 
 
-// The relayed-edge-telemetry path (docs/cloud-alloy-template.md): edge boxes POST
-// to the backend, which stamps tenant identity and forwards the export to a
-// DEDICATED Alloy receiver over task loopback. The invariants below are the ones
-// that are expensive to discover in production — a relay port reachable from the
-// ENI, edge telemetry silently entering the cloud service's own pipeline (and so
-// wearing its labels), or an unbounded queue OOM-killing a sidecar that is
-// non-essential and therefore dies quietly.
-// Backend v1.2.0 made the cloud multi-tenant: the organization comes from each caller,
-// and config.NewConfig(cloud) refuses to boot on the old single-tenant env.
+// config.NewConfig(cloud) refuses to boot on the old single-tenant env: the
+// organization comes from each caller.
 describe('ServicesStack — multi-tenant cloud config', () => {
   const { template } = synthServices();
 
@@ -243,10 +225,8 @@ describe('ServicesStack — multi-tenant cloud config', () => {
 describe('ServicesStack — edge telemetry relay', () => {
   const { template } = synthServices();
 
-  // The Alloy config is a plain (untokenized) string on the sidecar's
-  // ALLOY_CONFIG env var, so it can be asserted directly. That matters for the
-  // NEGATIVE checks below: `Match` can assert a value is present, but not that a
-  // dangerous one is absent.
+  // ALLOY_CONFIG is a plain (untokenized) string, so it can be asserted directly,
+  // including the NEGATIVE checks `Match` can't express.
   const alloyConfig = (): string => {
     const taskDef = Object.values(
       template.findResources('AWS::ECS::TaskDefinition'),
@@ -260,11 +240,8 @@ describe('ServicesStack — edge telemetry relay', () => {
     return cfg.Value as string;
   };
 
-  // The negative assertions below ("no 0.0.0.0", "no 4318") are about what Alloy
-  // is CONFIGURED to do, so the prose has to go first — the comments in that file
-  // name both strings precisely to explain why they're absent. `//` is only
-  // stripped at start-of-line or after whitespace, so a `https://` in a value
-  // survives.
+  // Strip comments first: the alloy file's prose names "0.0.0.0" and "4318" to explain
+  // their absence. `//` only counts at line start or after whitespace, so `https://` survives.
   const alloyDirectives = (): string =>
     alloyConfig()
       .split('\n')
@@ -294,9 +271,8 @@ describe('ServicesStack — edge telemetry relay', () => {
   });
 
   test('forward URL is unset when the alloy sidecar is switched off', () => {
-    // `cdk deploy -c lagunaAlloy=off` drops the sidecar. If the app still
-    // advertised its ingest routes it would forward into a void: every edge POST
-    // 502s and the boxes spin on retry. The env var must follow the sidecar.
+    // With the sidecar off, advertised ingest routes would forward into a void: every
+    // edge POST 502s and the boxes spin on retry.
     const { template: noAlloy } = synthServices({ lagunaAlloy: 'off' });
     const names = appEnv(noAlloy).map((e) => e.Name);
     assert.ok(
@@ -314,32 +290,28 @@ describe('ServicesStack — edge telemetry relay', () => {
   });
 
   test('app OTLP receiver is gRPC-only, so 4318 cannot be mistaken for the relay', () => {
-    // The app exports over gRPC (:4317). A second, unused OTLP/HTTP door on :4318
-    // would accept a mistyped TELEMETRY_FORWARD_URL and route edge telemetry
-    // through the CLOUD pipeline — mislabelled, and it would look like it worked.
+    // The app exports over gRPC (:4317). An HTTP door on :4318 would accept a mistyped
+    // TELEMETRY_FORWARD_URL and silently route edge telemetry through the cloud pipeline.
     assert.doesNotMatch(alloyDirectives(), /4318/);
   });
 
   test('relay owns its exporter so an edge burst cannot evict app telemetry', () => {
-    // One exporter component means one queue and one backoff shared by both
-    // pipelines. Separate instances (sharing only the auth handler) keep an edge
-    // burst from starving the cloud service's own telemetry.
+    // A shared exporter means one queue and backoff for both pipelines, so an edge
+    // burst would starve the cloud service's own telemetry.
     assert.match(alloyDirectives(), /otelcol\.exporter\.otlphttp "edge_relay"/);
   });
 
   test('queues are bounded and retry never gives up on a Grafana outage', () => {
-    // Absorbing an outage is the whole point of relaying through Alloy, and the
-    // exporter default (max_elapsed_time ~5m) drops data instead. "0s" = retry
-    // forever; the bounded queue is what stops that from growing without limit.
+    // The exporter default (max_elapsed_time ~5m) drops data in an outage; "0s" retries
+    // forever and the bounded queue caps the growth.
     const cfg = alloyDirectives();
     assert.match(cfg, /queue_size\s*=/);
     assert.match(cfg, /max_elapsed_time\s*=\s*"0s"/);
   });
 
   test('alloy stays hard-capped at 256 MiB inside the 1024 MiB task', () => {
-    // Deliberate: no memory bump for the relay. The cap is what forces the
-    // bounded queue + memory limiter above, and keeps Alloy from starving the
-    // app. Revisit from real usage, not from a guess about node count.
+    // Deliberately no memory bump for the relay: the cap forces the bounded queue and
+    // memory limiter, and keeps Alloy from starving the app.
     template.hasResourceProperties('AWS::ECS::TaskDefinition', {
       Memory: '1024',
       ContainerDefinitions: Match.arrayWith([
@@ -349,19 +321,12 @@ describe('ServicesStack — edge telemetry relay', () => {
   });
 
   test('a memory limiter refuses data instead of letting the sidecar OOM', () => {
-    // Alloy is non-essential: an OOM kill removes it silently and every
-    // subsequent edge forward gets connection-refused. Refusing at the receiver
-    // pushes back to the edge (which has its own disk buffer) and stays alive.
+    // Non-essential Alloy dies silently on OOM and edge forwards get refused; refusing at
+    // the receiver pushes back to the edge (which has its own disk buffer) instead.
     assert.match(alloyDirectives(), /otelcol\.processor\.memory_limiter/);
   });
 });
 
-// The customer MCP server (laguna-escondida-backend cmd/mcp-server, MCP_TOOLSET=
-// customer) the WhatsApp agent takes orders through. A sidecar of the laguna task:
-// same image and release as the backend it fronts, reached over task loopback,
-// no extra task or public IP. Its safety rests on three things pinned here: only
-// the customer toolset, no identity of its own (callers bring their organization
-// API key), and no way for it to take the backend down with it.
 describe('ServicesStack — customer MCP sidecar', () => {
   const { template } = synthServices();
 
@@ -402,9 +367,8 @@ describe('ServicesStack — customer MCP sidecar', () => {
   });
 
   test('holds no identity: each caller brings its organization API key', () => {
-    // Backend v1.2.1+: the customer toolset never signs in and ignores
-    // LAGUNA_USERNAME/PASSWORD and MCP_AUTH_TOKEN; the agent's `Bearer lgk_…` is
-    // forwarded to the backend, which decides the organization.
+    // The customer toolset never signs in: the agent's `Bearer lgk_…` is forwarded and
+    // the backend decides the organization.
     assert.deepEqual(mcp().Secrets ?? [], []);
     for (const name of ['LAGUNA_USERNAME', 'LAGUNA_EMAIL', 'LAGUNA_PASSWORD', 'MCP_AUTH_TOKEN', 'LAGUNA_ADMIN_API_KEY']) {
       assert.ok(!(name in env(mcp())), `${name} must not be set`);
@@ -432,11 +396,8 @@ describe('ServicesStack — customer MCP sidecar', () => {
   });
 });
 
-// v1.2.x adds three things the cloud reads from its environment. The two keys seal
-// what the backend stores (integration credentials, notification channel secrets):
-// unset, the feature is off and the UI says "las integraciones no están habilitadas".
-// The events URL is where laguna POSTs order/reservation events for marketing-app's
-// agent; unset, nothing is recorded or sent.
+// Unset, each is silently off: integrations show "no están habilitadas" and no
+// marketing events are recorded or sent.
 describe('ServicesStack — integrations, notifications and marketing events', () => {
   const { template } = synthServices();
 
@@ -469,9 +430,8 @@ describe('ServicesStack — integrations, notifications and marketing events', (
   });
 
   test('task role cannot read Secrets Manager (CDN key arrives via the execution role)', () => {
-    // CDN_PRIVATE_KEY is injected at start by the execution role and the backend
-    // reads the env var. A task-role grant would let every container in the task
-    // (incl. the Docker Hub sidecars) fetch the signing key at any time.
+    // The execution role injects CDN_PRIVATE_KEY at start; a task-role grant would let
+    // every container (incl. the Docker Hub sidecars) fetch the signing key at any time.
     const taskRolePolicies = Object.entries(template.findResources('AWS::IAM::Policy')).filter(
       ([id]) => id.includes('TaskRole'),
     );
@@ -493,9 +453,6 @@ describe('ServicesStack — integrations, notifications and marketing events', (
   });
 });
 
-// spec: observability/database-monitoring. Alloy's built-in postgres exporter
-// reads the shared RDS instance's stats with a pg_monitor-only role. The DSN is a
-// secret only the (non-essential) Alloy container receives.
 describe('ServicesStack — database monitoring', () => {
   const containers = (t: ReturnType<typeof synthServices>['template']) =>
     (Object.values(t.findResources('AWS::ECS::TaskDefinition'))[0] as any).Properties

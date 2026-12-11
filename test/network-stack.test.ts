@@ -2,9 +2,7 @@ import { describe, test } from 'node:test';
 import { Match } from 'aws-cdk-lib/assertions';
 import { synthNetwork, TEST_PROJECT } from './support/harness';
 
-// These tests encode cost/architecture invariants from the stack comments and
-// docs/networking-decisions.md as executable checks. If someone "fixes" the VPC
-// by adding a NAT gateway, this goes red before it ever costs $64/month.
+// Adding a NAT gateway goes red here before it ever costs $64/month.
 describe('NetworkStack', () => {
   const { template } = synthNetwork();
 

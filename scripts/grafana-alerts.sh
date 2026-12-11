@@ -1,14 +1,9 @@
 #!/usr/bin/env bash
 #
-# Apply the ops alerting setup (grafana-ops-baseline) to Grafana Cloud from the
-# files in observability/grafana/:
-#   alert-rules.json         -> Grafana-managed alert rules (folder "Ops baseline")
-#   notification-policy.json -> the notification policy tree (page -> IRM, warning -> email)
-#   synthetic-checks.json    -> Synthetic Monitoring HTTP checks
-# plus an "ops-email" email contact point. CDK does not manage Grafana, so this is
-# a script; it is idempotent (rule groups PUT whole, contact point and checks
-# upserted by uid/job), so re-run it after every change to those files. Rules it
-# applies are "provisioned": locked in the UI — edit the file and re-run instead.
+# Apply the ops alerting setup to Grafana Cloud from observability/grafana/
+# (alert-rules.json, notification-policy.json, synthetic-checks.json) plus an
+# "ops-email" contact point. Idempotent: re-run after every change to those files.
+# Applied rules are provisioned (locked in the UI): edit the file and re-run instead.
 #
 # Usage:
 #   scripts/grafana-alerts.sh --validate      # check the files only, no network
@@ -17,30 +12,20 @@
 #   ALERT_EMAIL=<you@domain> IRM_CONTACT_POINT='<IRM contact point name>' \
 #     scripts/grafana-alerts.sh
 #
-# Prompted (never stored): a Grafana service account token (Administration >
-# Service accounts, role Admin: it writes alert rules, contact points, the policy
-# tree and a folder) and a Synthetic Monitoring access token (Testing & synthetics
-# > Synthetics > Config). SKIP_SYNTHETICS=1 skips the checks.
+# Prompts for a Grafana service account token (role Admin) and a Synthetic Monitoring
+# access token (Synthetics > Config); SKIP_SYNTHETICS=1 skips the checks.
 # Optional: PROJECT (default bryan-dev), AWS_REGION (us-east-1), AWS_ACCOUNT_ID
 # (else `aws sts get-caller-identity`), PROM_UID / CW_UID to pick data sources.
 #
-# The notification policy PUT REPLACES the whole tree. The current tree is saved
-# to $TMPDIR/grafana-policy-backup-<time>.json first; restore it by PUTting that
-# file to /api/v1/provisioning/policies.
+# The notification policy PUT REPLACES the whole tree. The old tree is saved to
+# $TMPDIR/grafana-policy-backup-<time>.json; restore by PUTting it to /api/v1/provisioning/policies.
 #
-# ── One-time setup this script does NOT do ─────────────────────────────────────
-#  1. CloudWatch data source (Connections > Data sources > CloudWatch):
-#     auth "Grafana Assume Role"; copy the Grafana account ID + external ID into
-#       cdk deploy <project>-monitoring -c grafanaAwsAccountId=... -c grafanaExternalId=...
-#     then paste the stack's GrafanaRoleArn output into "Assume Role ARN", region
-#     us-east-1, Save & test. The same data source serves metrics and Logs Insights.
-#  2. Grafana IRM: add an integration of type "Grafana Alerting"; it creates the
-#     contact point whose name you pass as IRM_CONTACT_POINT. Create an escalation
-#     chain "notify (important) -> wait 5m -> notify (important)" and route the
-#     integration to it.
-#  3. Phone: install the Grafana IRM app, sign in, verify the device, and in
-#     Settings > Important notifications allow it to override Do Not Disturb.
-#     Send a test alert from the integration and confirm it rings in DND.
+# One-time setup this script does NOT do:
+#  1. CloudWatch data source, auth "Grafana Assume Role": deploy <project>-monitoring with
+#     -c grafanaAwsAccountId=... -c grafanaExternalId=..., then use its GrafanaRoleArn output.
+#  2. Grafana IRM: add a "Grafana Alerting" integration (it creates the IRM_CONTACT_POINT
+#     contact point) and route it to an escalation chain.
+#  3. Grafana IRM phone app: let important notifications override Do Not Disturb.
 #  4. Synthetic Monitoring: initialise the app once (Testing & synthetics).
 #
 # Prereqs: jq, curl, aws CLI (for the account ID).
@@ -56,7 +41,6 @@ REGION="${AWS_REGION:-us-east-1}"
 die() { echo "error: $*" >&2; exit 1; }
 command -v jq >/dev/null || die "jq is required"
 
-# ── 1. Validate the files before touching anything ────────────────────────────
 validate() {
   local f
   for f in "$RULES_FILE" "$POLICY_FILE" "$CHECKS_FILE"; do
@@ -97,7 +81,6 @@ validate() {
 validate
 [[ "${1:-}" == "--validate" ]] && exit 0
 
-# ── 2. Inputs ─────────────────────────────────────────────────────────────────
 GRAFANA_URL="${GRAFANA_URL:?Set GRAFANA_URL, e.g. https://<stack>.grafana.net}"
 GRAFANA_URL="${GRAFANA_URL%/}"
 ALERT_EMAIL="${ALERT_EMAIL:?Set ALERT_EMAIL (warning alerts go there; never committed)}"
@@ -134,7 +117,6 @@ grafana() { api "$1" "$GRAFANA_URL$2" "${3:-}" "$GRAFANA_TOKEN"; }
 sm() { api "$1" "$SM_API_URL$2" "${3:-}" "$SM_TOKEN"; }
 expect_2xx() { [[ "$HTTP_STATUS" =~ ^2 ]] || die "$1 -> HTTP $HTTP_STATUS: $2"; }
 
-# ── 3. Data sources ───────────────────────────────────────────────────────────
 echo "==> Finding data sources..."
 DATASOURCES="$(grafana GET /api/datasources)"
 pick_ds() { # <type> <name-regex> <override>
@@ -148,7 +130,6 @@ PROM_UID="$(pick_ds prometheus '-prom$' "${PROM_UID:-}")"
 CW_UID="$(pick_ds cloudwatch '.' "${CW_UID:-}")"
 echo "    prometheus=$PROM_UID cloudwatch=$CW_UID"
 
-# ── 4. Contact points ─────────────────────────────────────────────────────────
 echo "==> Contact points..."
 CONTACTS="$(grafana GET /api/v1/provisioning/contact-points)"
 jq -e --arg n "$IRM_CONTACT_POINT" 'any(.[]; .name == $n)' <<<"$CONTACTS" >/dev/null \
@@ -162,7 +143,6 @@ fi
 expect_2xx "contact point ops-email" "upsert failed"
 echo "    ops-email -> (address from ALERT_EMAIL); page -> $IRM_CONTACT_POINT"
 
-# ── 5. Notification policy (replaces the tree; backup first) ──────────────────
 echo "==> Notification policy..."
 BACKUP="${TMPDIR:-/tmp}/grafana-policy-backup-$(date +%Y%m%dT%H%M%S).json"
 grafana GET /api/v1/provisioning/policies >"$BACKUP"
@@ -171,7 +151,6 @@ POLICY="$(jq --arg irm "$IRM_CONTACT_POINT" 'del(._comment) | walk(if type == "s
 grafana PUT /api/v1/provisioning/policies "$POLICY" >/dev/null
 expect_2xx "notification policy" "PUT failed"
 
-# ── 6. Folder + rule groups ───────────────────────────────────────────────────
 FOLDER_UID="$(jq -r .folder.uid "$RULES_FILE")"
 FOLDER_TITLE="$(jq -r .folder.title "$RULES_FILE")"
 echo "==> Folder $FOLDER_TITLE..."
@@ -225,7 +204,6 @@ for i in $(seq 0 $(( $(jq length <<<"$EXPANDED") - 1 ))); do
   echo "    $NAME: $(jq '.rules | length' <<<"$GROUP") rule(s)"
 done
 
-# ── 7. Synthetic checks ───────────────────────────────────────────────────────
 if [[ "${SKIP_SYNTHETICS:-}" == 1 ]]; then
   echo "==> Synthetic checks skipped (SKIP_SYNTHETICS=1)."
 else

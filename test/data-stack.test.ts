@@ -42,9 +42,8 @@ describe('DataStack', () => {
   });
 
   test('DB security group is not open to all outbound', () => {
-    // allowAllOutbound:false → CDK drops the wide-open egress rule and inserts a
-    // 255.255.255.255/32 deny-all placeholder instead. Its presence proves egress
-    // is locked down.
+    // allowAllOutbound:false makes CDK emit a 255.255.255.255/32 deny-all placeholder;
+    // its presence proves egress is locked down.
     template.hasResourceProperties('AWS::EC2::SecurityGroup', {
       GroupDescription: 'RDS PostgreSQL',
       SecurityGroupEgress: Match.arrayWith([

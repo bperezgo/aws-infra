@@ -7,19 +7,8 @@ export interface EcrStackProps extends cdk.StackProps {
 }
 
 /**
- * Shared by every release repo. RETAIN + emptyOnDelete:false: destroying a stack
- * must never wipe the image registry.
- *
- * IMMUTABLE tags: a release tag in image-tags.json must name exactly one image.
- * With MUTABLE tags, anything holding a CI push-role session could re-push
- * v1.2.14 and the next deploy or RunTask would pull those bytes unreviewed. A
- * re-run of a release that already pushed its tag now fails at push; cut a new
- * patch tag instead.
- *
- * Lifecycle expires UNTAGGED images only. A count rule over all images deleted
- * the digest a slow-moving service (console-api, laguna-web) was still pinned
- * to. Release tags are kept; ECR never expires an untagged manifest that a
- * tagged image index still references (buildx attestations are safe).
+ * IMMUTABLE so a CI push-role session can't re-push a deployed tag with unreviewed bytes.
+ * Only UNTAGGED images expire: a count rule deleted digests slow services still pinned.
  */
 const RELEASE_REPO_PROPS: Partial<ecr.RepositoryProps> = {
   removalPolicy: cdk.RemovalPolicy.RETAIN,
@@ -51,9 +40,6 @@ export class EcrStack extends cdk.Stack {
       ...RELEASE_REPO_PROPS,
     });
 
-    // marketing-app publishes two images per release: the service, and its SQL
-    // migrations baked onto the migrate CLI (run as a one-off task before the
-    // service rolls — see DbAdminStack).
     this.whatsappAgent = new ecr.Repository(this, 'WhatsappAgentRepo', {
       repositoryName: 'whatsapp-agent',
       ...RELEASE_REPO_PROPS,
@@ -62,18 +48,15 @@ export class EcrStack extends cdk.Stack {
       repositoryName: 'marketing-migrations',
       ...RELEASE_REPO_PROPS,
     });
-    // marketing-app's operations console: console-api with the built console-web.
     this.consoleApi = new ecr.Repository(this, 'ConsoleApiRepo', {
       repositoryName: 'console-api',
       ...RELEASE_REPO_PROPS,
     });
-    // marketing-app's agent catalog importer, run as a one-off task after migrations.
     this.catalogImport = new ecr.Repository(this, 'CatalogImportRepo', {
       repositoryName: 'catalog-import',
       ...RELEASE_REPO_PROPS,
     });
 
-    // laguna's operations UI (Next.js standalone), released with the backend's v* tag.
     this.lagunaWeb = new ecr.Repository(this, 'LagunaWebRepo', {
       repositoryName: 'laguna-web',
       ...RELEASE_REPO_PROPS,

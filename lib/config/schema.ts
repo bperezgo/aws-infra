@@ -1,11 +1,8 @@
 import { z } from 'zod';
 
-// CFN allows up to ~128 chars but stack/resource names get suffixes.
-// Lowercase + hyphen keeps everything (S3, ECR, Cloud Map) happy.
+// Short and lowercase: derived names get suffixes and must suit S3, ECR and Cloud Map.
 const projectNamePattern = /^[a-z][a-z0-9-]{2,30}$/;
 
-// Loose-semver: v1.2.3 or v1.2.3-rc1. Forces release-tag discipline.
-// Reject "latest" outright — release-driven means no moving pointers.
 const releaseTagPattern = /^v\d+\.\d+\.\d+(-[a-z0-9.]+)?$/;
 
 export const EnvironmentSchema = z.enum(['dev', 'staging', 'prod']);
@@ -27,39 +24,25 @@ export const ImageTagsSchema = z.object({
   laguna: z
     .string()
     .regex(releaseTagPattern, 'must match vX.Y.Z (release tag) — "latest" not allowed'),
-  // laguna's operations UI image (laguna-escondida-backend/frontend). Released by
-  // the same v* tag as the backend, but its own key so the UI rolls on its own.
   lagunaWeb: z
     .string()
     .regex(releaseTagPattern, 'must match vX.Y.Z (release tag) — "latest" not allowed'),
-  // marketing-app release. One tag for both of its images (whatsapp-agent and
-  // marketing-migrations) so the migrations that run always match the service.
+  // Also tags marketing-migrations, so the migrations always match the service.
   whatsappAgent: z
     .string()
     .regex(releaseTagPattern, 'must match vX.Y.Z (release tag) — "latest" not allowed'),
-  // marketing-app's console-api image (it bundles console-web). Same release tags
-  // as whatsappAgent, but its own key so the console rolls without the agent.
-  // Never ahead of the schema the migrate task has applied: it refuses to boot.
+  // Never ahead of the applied schema: console-api refuses to boot.
   consoleApi: z
     .string()
     .regex(releaseTagPattern, 'must match vX.Y.Z (release tag) — "latest" not allowed'),
-  // Third-party sidecar (cloudflared) uses calendar versioning (YYYY.M.P) that
-  // we don't control, so no strict pattern — just a non-empty tag. A wrong tag
-  // fails loudly at image pull, and the point is only to avoid the moving
-  // "latest" pointer that silently re-pulls on every task placement.
+  // Third-party tags (calendar versioning) get no strict pattern; a wrong one fails at pull.
   cloudflared: z.string().min(1, 'must not be empty (e.g. "2026.7.1") — avoid "latest"'),
-  // Grafana Alloy telemetry sidecar (grafana/alloy on Docker Hub). Third-party
-  // image we don't control, so loose like cloudflared — just a pinned, non-empty
-  // tag (e.g. "v1.18.1") so a spot reclaim / restart never re-pulls a new "latest".
   alloy: z.string().min(1, 'must not be empty (e.g. "v1.18.1") — avoid "latest"'),
 });
 
 export type ImageTags = z.infer<typeof ImageTagsSchema>;
 
-// ── Optional ops context (grafana-ops-baseline) ─────────────────────────────────
-// Deploy-time only: the repo is public, so these never go in cdk.json. Absent (or
-// passed empty, as `-c key=` does) means the feature is off — that is the opt-in,
-// not a silent default. A half-supplied or malformed value fails synth.
+// Deploy-time only (public repo). Absent or empty (`-c key=`) means off; half-supplied fails synth.
 const PLACEHOLDER_ALERT_EMAIL = 'alerts@example.com';
 
 const optional = <T extends z.ZodTypeAny>(schema: T) =>

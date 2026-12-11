@@ -11,8 +11,8 @@ import { DbAdminStack } from '../../lib/stacks/db-admin-stack';
 import { CiStack } from '../../lib/stacks/ci-stack';
 import { MonitoringStack } from '../../lib/stacks/monitoring-stack';
 
-// Fixed, valid-looking values so tests are deterministic and never hit AWS.
-// projectName must satisfy lib/config/schema.ts (lowercase, letter-first, 3-31).
+// Fixed values so tests are deterministic and never hit AWS; projectName must satisfy
+// lib/config/schema.ts.
 export const TEST_PROJECT = 'bryan-test';
 const TEST_ENV: cdk.Environment = { account: '123456789012', region: 'us-east-1' };
 export const TEST_IMAGE_TAGS = {
@@ -24,13 +24,7 @@ export const TEST_IMAGE_TAGS = {
   alloy: 'v1.18.1',
 };
 
-/**
- * Synth helpers return the CloudFormation Template for a stack so tests can
- * assert on the *synthesized* infra without deploying. This is the fast rung of
- * the harness: seconds, deterministic, zero AWS calls, zero cost.
- *
- * Each helper builds its own cdk.App so tests stay isolated.
- */
+/** Each helper builds its own cdk.App, so tests stay isolated. */
 export function synthNetwork(): { stack: NetworkStack; template: Template } {
   const app = new cdk.App();
   const stack = new NetworkStack(app, `${TEST_PROJECT}-network`, {
@@ -42,8 +36,7 @@ export function synthNetwork(): { stack: NetworkStack; template: Template } {
 
 export function synthData(): { stack: DataStack; template: Template } {
   const app = new cdk.App();
-  // DataStack needs a VPC; reuse the real NetworkStack so the test also proves
-  // the two compose. Cross-stack refs become Fn::ImportValue at synth — fine.
+  // Reuse the real NetworkStack so the test also proves the two compose.
   const network = new NetworkStack(app, `${TEST_PROJECT}-network`, {
     env: TEST_ENV,
     projectName: TEST_PROJECT,
@@ -56,17 +49,12 @@ export function synthData(): { stack: DataStack; template: Template } {
   return { stack, template: Template.fromStack(stack) };
 }
 
-/**
- * `context` mirrors `cdk deploy -c key=value`, so tests can exercise the
- * documented escape hatches (e.g. `{ lagunaAlloy: 'off' }`) instead of only the
- * happy path. Defaults to none, so existing callers are unchanged.
- */
+/** `context` mirrors `cdk deploy -c key=value`, to exercise the escape hatches. */
 export function synthServices(
   context: Record<string, unknown> = {},
 ): { stack: ServicesStack; template: Template } {
   const app = new cdk.App({ context });
-  // Wire the full dependency graph exactly like bin/app.ts does. Secrets are
-  // imported by name (fromSecretNameV2) so nothing here needs AWS access.
+  // Secrets are imported by name (fromSecretNameV2), so nothing here needs AWS access.
   const network = new NetworkStack(app, `${TEST_PROJECT}-network`, {
     env: TEST_ENV,
     projectName: TEST_PROJECT,
@@ -95,7 +83,6 @@ export function synthServices(
   return { stack, template: Template.fromStack(stack) };
 }
 
-/** Network + data + ECR, wired like bin/app.ts, for the stacks that consume them. */
 function foundation(app: cdk.App) {
   const network = new NetworkStack(app, `${TEST_PROJECT}-network`, {
     env: TEST_ENV,
@@ -113,7 +100,6 @@ function foundation(app: cdk.App) {
   return { network, data, ecr };
 }
 
-/** MarketingStack and what it consumes, wired like bin/app.ts. */
 function marketingOn(app: cdk.App, { network, data, ecr }: ReturnType<typeof foundation>) {
   const services = new ServicesStack(app, `${TEST_PROJECT}-services`, {
     env: TEST_ENV,
@@ -243,10 +229,7 @@ export function synthCi(): { stack: CiStack; template: Template } {
   return { stack, template: Template.fromStack(stack) };
 }
 
-/**
- * MonitoringStack (grafana-ops-baseline). `grafana` mirrors the optional
- * -c grafanaAwsAccountId/grafanaExternalId pair; omitted = no Grafana role.
- */
+/** `grafana` mirrors -c grafanaAwsAccountId/grafanaExternalId; omitted = no Grafana role. */
 export function synthMonitoring(
   grafana?: { awsAccountId: string; externalId: string },
 ): { stack: MonitoringStack; template: Template } {

@@ -2,9 +2,6 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { synthDbAdmin } from './support/harness';
 
-// The db-admin task is the only thing that sets database role passwords; each
-// password reaches it from Secrets Manager as an env var, never a file or the CLI.
-
 type ContainerDef = {
   Name: string;
   Secrets?: Array<{ Name: string; ValueFrom: unknown }>;
@@ -30,8 +27,8 @@ describe('DbAdminStack — personal login role', () => {
   });
 });
 
-// grafana-ops-baseline: create-monitor-role.sql sets monitor_ro's password
-// from the SAME DSN Alloy connects with, so the two can never disagree.
+// create-monitor-role.sql sets monitor_ro's password from the SAME DSN Alloy
+// connects with, so the two can never disagree.
 describe('DbAdminStack — monitoring role', () => {
   const { template } = synthDbAdmin();
 
@@ -47,8 +44,6 @@ describe('DbAdminStack — monitoring role', () => {
   });
 });
 
-// agent-catalog D14: the catalog import is a one-off task run after migrations
-// and before the services roll, from the release's catalog-import image.
 describe('DbAdminStack — marketing catalog import', () => {
   const { template } = synthDbAdmin();
 

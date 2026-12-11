@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 #
-# Apply marketing-app migrations to the private RDS instance via the one-off
-# migrate task in the bryan-dev-dbadmin stack. Run it BEFORE deploying a new
-# whatsapp-agent tag: the service refuses to start below its schema version.
+# Apply marketing-app migrations via the one-off migrate task in the dbadmin stack.
+# Run it BEFORE deploying a new whatsapp-agent tag: the service refuses to start
+# below its schema version.
 #
 # Usage:
 #   scripts/db/migrate-marketing.sh              # up (default)
 #   scripts/db/migrate-marketing.sh version
 #   scripts/db/migrate-marketing.sh down 1       # rollback = previous image + one step down
 #
-# The image (and so the migrations) is the whatsappAgent tag in image-tags.json,
-# baked into the task def — bump the tag and `cdk deploy bryan-dev-dbadmin` first.
+# The image is the whatsappAgent tag, baked into the task def: bump it and
+# `cdk deploy bryan-dev-dbadmin` first.
 set -euo pipefail
 
 REGION="${AWS_REGION:-us-east-1}"

@@ -11,16 +11,7 @@ export interface TailscaleStackProps extends cdk.StackProps {
   tailscaleAuthKeySecretArn: string;
 }
 
-/**
- * Tailscale subnet router — a t4g.nano EC2 instance that advertises the VPC
- * CIDR to the Tailscale mesh. Once your Mac joins the same Tailscale account,
- * DBeaver can connect directly to the RDS endpoint with no tunnel command.
- *
- * Requires a one-time step after first deploy:
- *   tailscale.com/admin/machines → Edit route settings → approve the VPC CIDR.
- *
- * See docs/tailscale-db-access.md for the full setup guide.
- */
+/** Subnet router advertising the VPC CIDR to the tailnet; the route must be approved once in the Tailscale admin. */
 export class TailscaleStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props: TailscaleStackProps) {
     super(scope, id, props);
@@ -30,12 +21,10 @@ export class TailscaleStack extends cdk.Stack {
     const sg = new ec2.SecurityGroup(this, 'SG', {
       vpc,
       description: `${projectName} tailscale subnet router`,
-      // Tailscale connects outbound to relay/DERP servers — no inbound rules needed.
       allowAllOutbound: true,
     });
 
-    // Re-import DB SG by ID so the ingress rule resource lives in this stack,
-    // not the data stack — same pattern as db-admin-stack to avoid cross-stack cycles.
+    // Re-imported so the rule lands in this stack, not the data stack (avoids a cycle).
     const dbSgLocal = ec2.SecurityGroup.fromSecurityGroupId(
       this,
       'DbSgImport',
@@ -47,7 +36,6 @@ export class TailscaleStack extends cdk.Stack {
     const role = new iam.Role(this, 'Role', {
       assumedBy: new iam.ServicePrincipal('ec2.amazonaws.com'),
       managedPolicies: [
-        // SSM Session Manager — shell access without port 22 or a key pair.
         iam.ManagedPolicy.fromAwsManagedPolicyName('AmazonSSMManagedInstanceCore'),
       ],
     });
@@ -60,16 +48,12 @@ export class TailscaleStack extends cdk.Stack {
 
     const userData = ec2.UserData.forLinux();
     userData.addCommands(
-      // Install Tailscale via official script (adds the tailscale yum repo + installs)
       'curl -fsSL https://tailscale.com/install.sh | sh',
-      // Kernel IP forwarding — required for subnet routing
       'echo "net.ipv4.ip_forward = 1" | tee /etc/sysctl.d/99-tailscale.conf',
       'echo "net.ipv6.conf.all.forwarding = 1" | tee -a /etc/sysctl.d/99-tailscale.conf',
       'sysctl -p /etc/sysctl.d/99-tailscale.conf',
-      // Fetch region from IMDSv2 (needed for the Secrets Manager CLI call)
       'TOKEN=$(curl -sX PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 60")',
       'REGION=$(curl -sH "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/placement/region)',
-      // Fetch auth key and bring Tailscale up as a subnet router
       `AUTH_KEY=$(aws secretsmanager get-secret-value --secret-id "${tailscaleAuthKeySecretArn}" --query SecretString --output text --region "$REGION")`,
       `tailscale up --authkey="$AUTH_KEY" --advertise-routes="${vpc.vpcCidrBlock}" --accept-dns=false`,
     );

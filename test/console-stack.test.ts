@@ -11,11 +11,6 @@ import {
   TEST_PROJECT,
 } from './support/harness';
 
-// marketing-app's operations console: console-api serving the built console-web
-// from one origin (its session cookie is SameSite=Strict). Its own stack so a
-// console deploy never rolls the WhatsApp agent. These tests pin what would
-// otherwise only show up as a failed boot, a hung deploy or a leaked secret.
-
 type ContainerDef = {
   Name: string;
   Environment?: Array<{ Name: string; Value: unknown }>;
@@ -64,8 +59,7 @@ describe('ConsoleStack — console-api service', () => {
   });
 
   test('accepts http tool servers, for VPC-internal Cloud Map URLs', () => {
-    // laguna's customer MCP is http://laguna.<ns>:8090/mcp inside the VPC; the
-    // console refuses plain http unless told otherwise.
+    // laguna's customer MCP is plain http inside the VPC; the console refuses http by default.
     assert.equal(literal(envOf(container(template, 'app')).CONSOLE_ALLOW_HTTP_TOOLS), 'true');
   });
 
@@ -192,9 +186,8 @@ describe('ConsoleStack — console-api service', () => {
   });
 
   test('accepts no inbound traffic of its own', () => {
-    // The tunnel dials out; the task runs in a public subnet with a public IP, so
-    // an ingress rule would put /internal/provision on the internet. The rules
-    // this stack adds are on imported SGs (Postgres, the agent), never its own.
+    // Public subnet + public IP: any ingress rule would expose /internal/provision.
+    // The rules this stack adds land on imported SGs (Postgres, the agent).
     const sgs = Object.values(template.findResources('AWS::EC2::SecurityGroup'));
     for (const sg of sgs) {
       assert.equal((sg as any).Properties.SecurityGroupIngress, undefined);
@@ -205,8 +198,6 @@ describe('ConsoleStack — console-api service', () => {
   });
 
   test('calls the agent inside the VPC, by its Cloud Map name', () => {
-    // Staff replies and handbacks: console-api forwards the editor's session to
-    // the agent's /internal/handoffs/*, never through the agent's tunnel.
     const url = JSON.stringify(envOf(container(template, 'app')).AGENT_INTERNAL_URL);
     assert.match(url, /http:\/\/whatsapp-agent\./);
     assert.match(url, /:8080/);

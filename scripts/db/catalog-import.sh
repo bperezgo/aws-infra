@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 #
-# Import marketing-app's agent catalog into the private RDS instance via the
-# one-off catalog-import task in the bryan-dev-dbadmin stack (agent-catalog
-# design D14). Mandatory and idempotent: run it every deploy, AFTER
+# Import marketing-app's agent catalog via the one-off catalog-import task in the
+# dbadmin stack. Mandatory and idempotent: run it every deploy, AFTER
 # scripts/db/migrate-marketing.sh and BEFORE deploying -marketing / -console.
 #
 # Usage:
@@ -11,10 +10,8 @@
 #   scripts/db/catalog-import.sh -reach-now info            # list re-pins only
 #   scripts/db/catalog-import.sh -reach-now info -confirm   # commit re-pins
 #
-# Arguments are appended to the image's entrypoint
-# (/catalog-import -dir /catalog -agents /catalog/agents).
-# The image (and so the catalog) is the whatsappAgent tag in image-tags.json,
-# baked into the task def — bump the tag and `cdk deploy bryan-dev-dbadmin` first.
+# Arguments are appended to the image's entrypoint. The image is the whatsappAgent tag,
+# baked into the task def: bump it and `cdk deploy bryan-dev-dbadmin` first.
 set -euo pipefail
 
 REGION="${AWS_REGION:-us-east-1}"

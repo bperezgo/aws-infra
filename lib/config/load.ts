@@ -11,11 +11,6 @@ import {
   type OpsConfig,
 } from './schema';
 
-/**
- * Validate raw input against a schema. On failure, throw a single error
- * listing every issue at once — never one-at-a-time. Includes a hint per
- * field so the user knows where to set the value.
- */
 function parseOrThrow<T>(
   schema: z.ZodType<T, unknown>,
   input: unknown,
@@ -52,12 +47,6 @@ export function loadAppConfig(app: cdk.App): AppConfig {
   });
 }
 
-/**
- * Optional ops context (all deploy-time `-c` flags, never committed):
- *   grafanaAwsAccountId + grafanaExternalId → Grafana's read-only AWS role
- *   alertEmail                              → budget / cost-anomaly notifications
- * Absent means that piece is not synthesized.
- */
 export function loadOpsConfig(app: cdk.App): OpsConfig {
   const raw = {
     grafanaAwsAccountId: app.node.tryGetContext('grafanaAwsAccountId'),

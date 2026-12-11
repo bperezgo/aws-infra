@@ -1,19 +1,16 @@
 #!/usr/bin/env bash
 #
 # Provision an ops-console organization and user (marketing-app console-api).
-# There is no sign-up: POST /internal/provision is the only way in, and it is
-# blocked at the Cloudflare edge. So this goes around Cloudflare, over an SSM
-# port-forward straight to the running task's port 8090.
+# POST /internal/provision is blocked at the Cloudflare edge, so this goes over an
+# SSM port-forward straight to the task's port 8090.
 #
 # Usage:
 #   scripts/console-provision.sh "<organization>" <email> [product ...]
 #   scripts/console-provision.sh "Laguna Escondida" maria@example.com laguna-escondida
 #
-# Products default to laguna-escondida. The organization is created if new; an
-# existing one just gains the user (and the products). The password is prompted
-# for (min 12 characters) and the provisioning token is read from Secrets
-# Manager — neither touches the CLI, shell history or this file.
-#
+# Products default to laguna-escondida; an existing organization just gains the user.
+# The password is prompted for (min 12 chars) and the provisioning token is read from
+# Secrets Manager, so neither touches the CLI or shell history.
 # Prereqs: aws CLI + session-manager-plugin, jq, curl.
 set -euo pipefail
 

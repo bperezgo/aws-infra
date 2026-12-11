@@ -24,17 +24,8 @@ export interface LagunaWebStackProps extends cdk.StackProps {
 }
 
 /**
- * laguna's operations UI (laguna-escondida-backend/frontend, Next.js standalone),
- * reached through its own Cloudflare Tunnel. It replaced the Netlify site.
- *
- * A stack of its own, apart from ServicesStack, so a UI deploy never rolls the
- * backend (and the reverse). The browser only talks to this service: every
- * backend call is made by the Next server (route handlers under app/api), so the
- * backend is reached inside the VPC by its Cloud Map name and never needs a
- * public hostname for the UI. The task SG takes no inbound traffic.
- *
- * Release tag: the same `v*` tag as laguna (one tag ships both), but its own key
- * in image-tags.json. Deploy laguna first when a release changes the API.
+ * Separate from ServicesStack so a UI deploy never rolls the backend. The Next
+ * server makes every backend call, over Cloud Map, so laguna needs no public hostname.
  */
 export class LagunaWebStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props: LagunaWebStackProps) {
@@ -48,23 +39,12 @@ export class LagunaWebStack extends cdk.Stack {
     };
     const desiredCount = Number(ctx('webDesiredCount') ?? 1);
     const tunnelEnabled = ctx('webTunnel') !== 'off';
-    // Server-side traces through a loopback Alloy sidecar to Grafana Cloud (the
-    // shared otlp-forward.alloy, no Langfuse), joined to laguna's spans through
-    // traceparent. Idle until the frontend registers @vercel/otel. Off: no
-    // sidecar, no Grafana secrets, no OTLP endpoint.
+    // Off drops the sidecar, its Grafana secrets and the OTLP env together.
     const alloyEnabled = ctx('webAlloy') !== 'off';
     const port = 3000;
     const lagunaPort = 8080;
 
-    // What the sidecars read: CF_TUNNEL_TOKEN (cloudflared) and
-    // GRAFANA_CLOUD_OTLP_{ENDPOINT,USER,TOKEN} (alloy). Its own tunnel and secret,
-    // so no other task can read it. Create once, out of band:
-    //   aws secretsmanager create-secret --name <projectName>/laguna-web/infra \
-    //     --secret-string '{"CF_TUNNEL_TOKEN":"…","GRAFANA_CLOUD_OTLP_ENDPOINT":"…",
-    //       "GRAFANA_CLOUD_OTLP_USER":"…","GRAFANA_CLOUD_OTLP_TOKEN":"…"}'
-    // Every key must exist before deploying (ECS injects them all at task start),
-    // unless the sidecar that reads it is off.
-    // The app itself has no secrets: sessions are the backend's JWT in a cookie.
+    // ECS injects every key at task start, so each must exist unless its sidecar is off.
     const infraSecret = secretsmanager.Secret.fromSecretNameV2(
       this,
       'LagunaWebInfraSecret',
@@ -98,22 +78,17 @@ export class LagunaWebStack extends cdk.Stack {
             ),
           )
         : undefined,
-      // A static file, not an /api route: the check must pass while laguna is
-      // down or mid-deploy, or the circuit breaker would roll the UI back.
-      // 127.0.0.1, not localhost: busybox wget may try ::1 first, and Next listens
-      // on IPv4 only. Exec form (no shell) with the node image's own wget.
+      // A static file, so the check passes while laguna is down. 127.0.0.1, not
+      // localhost: busybox wget may try ::1 first, and Next listens on IPv4 only.
       healthCheckCommand: ['wget', '--no-verbose', '--tries=1', '--spider', `http://127.0.0.1:${port}/favicon.svg`],
-      // Reached only through the tunnel; nothing resolves it inside the VPC.
       cloudMap: false,
       environment: {
         NODE_ENV: 'production',
         PORT: String(port),
-        // Next standalone binds HOSTNAME; unset it takes the container's own
-        // hostname and listens on that interface only.
+        // Unset, Next standalone listens only on the container hostname's interface.
         HOSTNAME: '0.0.0.0',
-        // Read at runtime by the Next server only (never inlined for the browser).
+        // Runtime, server-side only: never inlined for the browser.
         NEXT_PUBLIC_API_URL: `http://laguna.${namespace.namespaceName}:${lagunaPort}/api`,
-        // Unset endpoint means @vercel/otel exports nothing, so it follows the sidecar.
         ...(alloyEnabled
           ? {
               OTEL_EXPORTER_OTLP_ENDPOINT: 'http://127.0.0.1:4318',
@@ -126,8 +101,7 @@ export class LagunaWebStack extends cdk.Stack {
       },
     });
 
-    // Re-imported so the rule lands in this (consuming) stack, like laguna's other
-    // consumers: a rule on laguna's own SG object would make a stack cycle.
+    // Re-imported so the rule lands in this stack; on laguna's own SG it makes a cycle.
     const lagunaSgLocal = ec2.SecurityGroup.fromSecurityGroupId(
       this,
       'LagunaSgImport',

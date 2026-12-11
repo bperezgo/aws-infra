@@ -1,19 +1,13 @@
 #!/usr/bin/env bash
 #
-# Run a .sql file against the private RDS instance via a one-off Fargate task
-# (defined in the bryan-dev-dbadmin stack). This is the DELIBERATE, decoupled way
-# to do data-plane work (create databases/roles, import a dump) — it is NOT part
-# of `cdk deploy`, so it can never fire on a stack destroy/replace.
+# Run a .sql file against the private RDS instance via the one-off dbadmin task.
+# Deliberately outside `cdk deploy`, so it can never fire on a stack destroy/replace.
 #
 # Usage:
 #   scripts/db/run-sql.sh [path/to/file.sql]     # defaults to scripts/db/bootstrap.sql
 #
-# Prereqs:
-#   - pnpm cdk deploy bryan-dev-dbadmin   (once, to create the runnable task)
-#   - aws CLI + credentials, python3 (ships with macOS)
-#
-# The SQL runs as the RDS master user (dbadmin). Connection creds are injected
-# into the task from Secrets Manager — they never appear here or on the CLI.
+# Prereqs: `pnpm cdk deploy bryan-dev-dbadmin`; aws CLI + credentials, python3.
+# Runs as the RDS master user; creds are injected from Secrets Manager, never the CLI.
 set -euo pipefail
 
 REGION="${AWS_REGION:-us-east-1}"
@@ -40,8 +34,8 @@ SG="$(printf '%s' "$OUTPUTS_JSON" | get_output AdminSecurityGroupId)"
 SUBNETS="$(printf '%s' "$OUTPUTS_JSON" | get_output PublicSubnetIds)"
 LOG_GROUP="$(printf '%s' "$OUTPUTS_JSON" | get_output LogGroupName)"
 
-# Build run-task overrides. The SQL is passed to `sh -c` as $0 (so there is zero
-# quoting to get wrong) and piped into psql, which processes \gexec etc. from stdin.
+# The SQL is passed to `sh -c` as $0 (no quoting to get wrong) and piped into psql,
+# which processes \gexec etc. from stdin.
 OVERRIDES_FILE="$(mktemp)"
 trap 'rm -f "$OVERRIDES_FILE"' EXIT
 python3 - "$SQL_FILE" > "$OVERRIDES_FILE" <<'PY'

@@ -2,8 +2,6 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { synthEcr } from './support/harness';
 
-// Release-driven deploys trust that the tag in image-tags.json names ONE image.
-// These pin the two ECR settings that make that true.
 describe('EcrStack — release tag integrity', () => {
   const { template } = synthEcr();
   const repos = Object.values(template.findResources('AWS::ECR::Repository')) as any[];
@@ -33,10 +31,8 @@ describe('EcrStack — release tag integrity', () => {
   });
 
   test('lifecycle only expires untagged images, never a release tag', () => {
-    // A count-based rule over ALL images deletes the digest a slow-moving
-    // service (console-api, laguna-web) is still pinned to, and its next Spot
-    // placement fails to pull. Untagged images referenced by a tagged image
-    // index are never expired by ECR, so this is safe for buildx attestations.
+    // A count-based rule over ALL images deletes digests slow-moving services are still
+    // pinned to. Untagged images referenced by a tagged index are never expired (buildx attestations).
     for (const r of repos) {
       const policy = JSON.parse(r.Properties.LifecyclePolicy.LifecyclePolicyText);
       assert.ok(policy.rules.length > 0, `${r.Properties.RepositoryName} has no lifecycle rule`);

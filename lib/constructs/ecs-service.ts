@@ -30,48 +30,23 @@ export interface EcsServiceProps {
   secrets?: Record<string, ecs.Secret>;
   cloudflareTunnelToken?: string;
   cloudflareTunnelTokenSecret?: ecs.Secret;
-  /**
-   * Image for the cloudflared tunnel sidecar. Pass a pinned tag from
-   * image-tags.json to avoid `latest` silently re-pulling a new version on
-   * every task placement. Defaults to `latest` only for backward compat.
-   */
+  /** Pin a tag from image-tags.json: `latest` re-pulls on every task placement. */
   cloudflaredImage: ecs.ContainerImage;
-  /**
-   * Grafana Alloy telemetry sidecar. When both `alloyImage` and `alloyConfig`
-   * are set, a NON-ESSENTIAL Alloy container is added: it receives OTLP
-   * logs+traces from the app on 127.0.0.1:4317/4318 and scrapes the app's
-   * Prometheus /metrics, forwarding all three to Grafana Cloud. Non-essential
-   * so a telemetry outage (crash/OOM) never takes the app — and the service —
-   * down. `alloyConfig` is the HCL config content; it's written to a file by the
-   * container entrypoint at boot (Fargate has no ConfigMap-style file mount).
-   * `alloySecrets` inject Grafana Cloud creds the config reads via sys.env().
-   */
+  /** Both set → a non-essential Alloy sidecar; `alloyConfig` is the HCL content itself. */
   alloyImage?: ecs.ContainerImage;
   alloyConfig?: string;
   alloySecrets?: Record<string, ecs.Secret>;
-  /**
-   * Path the app container's wget health check hits. `false` omits the check —
-   * required for distroless images, which have no shell or wget to run it.
-   */
+  /** `false` omits the check: distroless images have no shell or wget to run it. */
   healthCheckPath?: string | false;
-  /**
-   * Exec-form health check command (no shell), e.g. a distroless binary probing
-   * itself. Takes precedence over `healthCheckPath`.
-   */
+  /** Exec form (no shell), e.g. a distroless binary probing itself. Overrides `healthCheckPath`. */
   healthCheckCommand?: string[];
   /**
-   * Register the service in the Cloud Map namespace (`<serviceName>.<ns>`).
-   * Default true. Turn off for a service nothing calls inside the VPC: an
-   * instance only turns healthy via a container health check, and ECS waits on
-   * it before a deployment completes.
+   * Default true. A Cloud Map instance only turns healthy via a health check and
+   * ECS waits on it, so a service without one must set false or the deploy hangs.
    */
   cloudMap?: boolean;
   efsVolumes?: EfsVolumeMount[];
-  /**
-   * Phase A (default): task runs in PUBLIC subnet with public IP for outbound
-   * to Docker Hub / CF edge / 3rd-party APIs. Inbound still closed by SG.
-   * Set false once NAT (or full VPC endpoint coverage) is in place.
-   */
+  /** Default true: public subnet + public IP for outbound, since there is no NAT. Inbound stays closed by the SG. */
   publicNetworking?: boolean;
 }
 
@@ -79,7 +54,6 @@ export class EcsService extends Construct {
   public readonly service: ecs.FargateService;
   public readonly taskDefinition: ecs.FargateTaskDefinition;
   public readonly securityGroup: ec2.SecurityGroup;
-  /** The task's log group, for sidecars a stack adds to `taskDefinition`. */
   public readonly logGroup: logs.LogGroup;
 
   constructor(scope: Construct, id: string, props: EcsServiceProps) {
@@ -114,14 +88,13 @@ export class EcsService extends Construct {
     const hasTunnel = !!(cloudflareTunnelToken || cloudflareTunnelTokenSecret);
     const hasAlloy = !!(alloyImage && alloyConfig);
 
-    // Security group — no inbound needed, CloudFlare Tunnel connects outbound
+    // No inbound: the Cloudflare tunnel connects outbound.
     this.securityGroup = new ec2.SecurityGroup(this, 'SG', {
       vpc,
       description: `${serviceName} service`,
       allowAllOutbound: true,
     });
 
-    // Log group
     this.logGroup = new logs.LogGroup(this, 'Logs', {
       logGroupName: `/ecs/${serviceName}`,
       retention: logs.RetentionDays.ONE_WEEK,
@@ -129,20 +102,13 @@ export class EcsService extends Construct {
     });
     const logGroup = this.logGroup;
 
-    // Task definition. Fargate only accepts specific CPU/memory PAIRS (e.g. 0.25
-    // vCPU allows 512/1024/2048 MB; 0.5 vCPU needs >=1024) — an arbitrary bump
-    // like +256 MB (-> 768) is rejected at deploy. The sidecars (cloudflared,
-    // alloy) are lightweight, so when either is present we keep CPU at the app's
-    // tier and step memory up to the next valid value (512 -> 1024) to give the
-    // containers headroom. Alloy is additionally hard-capped below so it can't
-    // starve the app; at 1-3 restaurants app + both sidecars fit in 1024. If
-    // Alloy OOMs under real load, bump memory (256 CPU also allows 2048).
+    // Fargate only accepts fixed CPU/memory pairs, so sidecars double memory
+    // (512 -> 1024) rather than adding an arbitrary amount.
     this.taskDefinition = new ecs.FargateTaskDefinition(this, 'TaskDef', {
       cpu,
       memoryLimitMiB: hasTunnel || hasAlloy ? memory * 2 : memory,
     });
 
-    // EFS volumes — register on task def, build mount points for app container
     const appMountPoints: ecs.MountPoint[] = efsVolumes.map((v, i) => {
       const volumeName = v.volumeName ?? `efs-${i}`;
       this.taskDefinition.addVolume({
@@ -163,7 +129,6 @@ export class EcsService extends Construct {
       };
     });
 
-    // Main container
     const container = this.taskDefinition.addContainer('app', {
       image: containerImage,
       portMappings: [{ containerPort }],
@@ -177,9 +142,7 @@ export class EcsService extends Construct {
         streamPrefix: 'ecs',
       }),
       healthCheck: !healthCheckCommand && healthCheckPath === false ? undefined : {
-        // Use wget, not curl: the alpine-based service images ship busybox wget
-        // but not curl. --spider makes a request without downloading the body and
-        // exits non-zero on any non-2xx, which is exactly what ECS wants.
+        // wget, not curl: the alpine-based images ship busybox wget only.
         command: healthCheckCommand
           ? ['CMD', ...healthCheckCommand]
           : ['CMD-SHELL', `wget --no-verbose --tries=1 --spider http://localhost:${containerPort}${healthCheckPath} || exit 1`],
@@ -194,9 +157,7 @@ export class EcsService extends Construct {
       container.addMountPoints(...appMountPoints);
     }
 
-    // Grant task role EFS client access + allow NFS from service SG.
-    // Ingress is added via SG ID re-import so the rule resource lives in
-    // *this* stack (services), not the EFS owner (data) — avoids cycle.
+    // Re-imported SG so the ingress rule lands in this stack, not the EFS owner's (avoids a cycle).
     efsVolumes.forEach((v, i) => {
       v.fileSystem.grantRootAccess(this.taskDefinition.taskRole);
       v.fileSystem.connections.securityGroups.forEach((sg, j) => {
@@ -214,16 +175,11 @@ export class EcsService extends Construct {
       });
     });
 
-    // CloudFlare Tunnel sidecar — prefer Secrets Manager over plaintext context
     if (hasTunnel) {
       this.taskDefinition.addContainer('cloudflared', {
         image: cloudflaredImage,
-        // --metrics pins the readiness/metrics server to a fixed localhost port.
-        // Without it cloudflared binds a RANDOM port, so nothing can reliably find
-        // /ready. The image is distroless (no shell / wget / curl), so it can't run
-        // an ECS container healthCheck of its own — but a neighbor container (all
-        // task containers share the netns) or a devops agent via ECS Exec can now
-        // probe http://127.0.0.1:2000/ready to confirm the tunnel is connected.
+        // Without --metrics cloudflared binds a random port; pinned, /ready is probeable
+        // from the shared netns (the distroless image can't run its own health check).
         command: ['tunnel', '--no-autoupdate', '--metrics', '127.0.0.1:2000', 'run'],
         environment: cloudflareTunnelTokenSecret
           ? undefined
@@ -239,12 +195,8 @@ export class EcsService extends Construct {
       });
     }
 
-    // Grafana Alloy telemetry sidecar — NON-essential so a telemetry outage never
-    // takes the app down. Fargate has no ConfigMap-style file mount, so the config
-    // (a non-secret HCL string from the repo) is passed as an env var and written
-    // to a file by a tiny shell entrypoint before `alloy run`. Grafana Cloud creds
-    // stay in Secrets Manager and are read by the config via sys.env(). Hard memory
-    // cap keeps Alloy from starving the app if it balloons under load.
+    // Non-essential so a telemetry outage never takes the app down. Fargate has no
+    // file mounts, so the config arrives as an env var and is written out at boot.
     if (hasAlloy) {
       this.taskDefinition.addContainer('alloy', {
         image: alloyImage,
@@ -261,11 +213,8 @@ export class EcsService extends Construct {
           logGroup,
           streamPrefix: 'alloy',
         }),
-        // Alloy serves /-/ready on its default HTTP port (127.0.0.1:12345). The
-        // image has bash but NO wget/curl, so we speak minimal HTTP over bash's
-        // /dev/tcp and assert a 200 status line. Non-essential, so an UNHEALTHY
-        // result never replaces the task — it just flips the ECS health field off
-        // UNKNOWN so a telemetry-pipeline stall is actually observable.
+        // The image has bash but no wget/curl, so speak HTTP over /dev/tcp. Being
+        // non-essential, UNHEALTHY never replaces the task; it only makes a stall visible.
         healthCheck: {
           command: [
             'CMD',
@@ -281,15 +230,11 @@ export class EcsService extends Construct {
       });
     }
 
-    // Service
     this.service = new ecs.FargateService(this, 'Service', {
       cluster,
       taskDefinition: this.taskDefinition,
       desiredCount,
-      // Fail fast: if a new deployment can't reach a steady state (task keeps
-      // crashing or failing its health check), give up in minutes and roll the
-      // service back — instead of ECS silently retrying for ~3 hours before
-      // CloudFormation reports NotStabilized. Makes bad boots obvious quickly.
+      // Otherwise ECS retries a bad boot for ~3h before CloudFormation gives up.
       circuitBreaker: { rollback: true },
       assignPublicIp: publicNetworking,
       securityGroups: [this.securityGroup],

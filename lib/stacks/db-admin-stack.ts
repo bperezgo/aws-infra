@@ -19,17 +19,8 @@ export interface DbAdminStackProps extends cdk.StackProps {
 }
 
 /**
- * On-demand database admin task — the DELIBERATE, decoupled way to run
- * *data-plane* operations (create databases/roles, import a dump) against the
- * private RDS instance from **inside** the VPC. RDS lives in isolated subnets and
- * is unreachable from a laptop by design, so admin SQL runs from a short-lived
- * Fargate task here.
- *
- * Nothing runs on `cdk deploy` — this stack only DEFINES a runnable task. You
- * trigger it with `scripts/db/run-sql.sh`, which overrides the container command
- * with the SQL to execute. Keeping data-plane work out of the deploy is
- * intentional: a stack destroy/replace must never be able to drop a real
- * database. (See docs/networking-decisions.md sibling note + the runbook.)
+ * Only DEFINES one-off tasks; nothing runs on deploy, so a stack destroy/replace
+ * can never drop a real database. RDS is in isolated subnets, unreachable from a laptop.
  */
 export class DbAdminStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props: DbAdminStackProps) {
@@ -37,17 +28,13 @@ export class DbAdminStack extends cdk.Stack {
 
     const { projectName, vpc, cluster, database, dbSecurityGroup, ecr, imageTags } = props;
 
-    // SG for the admin task. Needs egress to pull the postgres image and to reach
-    // RDS:5432; no inbound. Runs in a public subnet (Mode A) like the app tasks.
     const adminSg = new ec2.SecurityGroup(this, 'DbAdminSG', {
       vpc,
       description: `${projectName} db-admin one-off task`,
       allowAllOutbound: true,
     });
 
-    // Let the admin task reach RDS. Re-import the DB SG by id so this ingress rule
-    // resource lives in THIS stack (not the data stack) — avoids a cross-stack
-    // cycle, same pattern services-stack uses for the app task.
+    // Re-imported so the ingress rule lands in this stack (avoids a cross-stack cycle).
     const dbSgLocal = ec2.SecurityGroup.fromSecurityGroupId(
       this,
       'DbSgImport',
@@ -66,10 +53,7 @@ export class DbAdminStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
-    // Owner of the marketing database; only migrations connect as it. Its own
-    // secret so the running whatsapp-agent task can never read it:
-    //   aws secretsmanager create-secret --name <projectName>/marketing/db-owner \
-    //     --secret-string '{"DB_PASSWORD":"…"}'
+    // Own secret so the running whatsapp-agent task can never read the owner password.
     const marketingOwnerSecret = secretsmanager.Secret.fromSecretNameV2(
       this,
       'MarketingOwnerSecret',
@@ -82,20 +66,12 @@ export class DbAdminStack extends cdk.Stack {
     });
 
     taskDef.addContainer('dbadmin', {
-      // AWS's public mirror of the official postgres image — ships psql/pg_restore,
-      // and avoids Docker Hub auth/rate limits. Pinned to 18 (not 16, the RDS server
-      // version) because pg_restore must be >= the pg_dump that wrote the archive:
-      // our DO dump is made by a local pg_dump 18 (archive format v1.16), which a v16
-      // pg_restore refuses ("unsupported version (1.16)"). A newer client doing a
-      // DATA-ONLY restore into a PG16 server is fully supported (just COPY/setval),
-      // and psql 18 remains fine for all the run-sql.sh scripts against PG16.
+      // 18, not the RDS server's 16: pg_restore must be >= the pg_dump (18) that wrote
+      // the archive. ECR Public mirror avoids Docker Hub rate limits.
       image: ecs.ContainerImage.fromRegistry(
         'public.ecr.aws/docker/library/postgres:18-alpine',
       ),
-      // Standard libpq env so `psql` needs no connection flags. Connect to the
-      // default 'postgres' maintenance DB — CREATE DATABASE can't run from inside
-      // the database being created. Creds come from the RDS master secret (this
-      // grants the execution role read on that secret automatically).
+      // 'postgres' maintenance DB: CREATE DATABASE can't run inside the DB being created.
       environment: {
         PGHOST: database.dbInstanceEndpointAddress,
         PGPORT: database.dbInstanceEndpointPort,
@@ -105,10 +81,8 @@ export class DbAdminStack extends cdk.Stack {
       secrets: {
         PGUSER: ecs.Secret.fromSecretsManager(database.secret!, 'username'),
         PGPASSWORD: ecs.Secret.fromSecretsManager(database.secret!, 'password'),
-        // Injected so create-laguna-role.sql can set the laguna_app role's password
-        // straight from the secret — the value never lands in a file, the CLI, or
-        // CloudTrail. NB: this lets the admin task read the app secret (IAM is
-        // per-secret); acceptable since the admin task is already privileged.
+        // Role passwords are injected so they never land in a file, the CLI or CloudTrail.
+        // Grants read on whole app secrets; acceptable for this already-privileged task.
         LAGUNA_DB_PASSWORD: ecs.Secret.fromSecretsManager(
           secretsmanager.Secret.fromSecretNameV2(
             this,
@@ -117,8 +91,6 @@ export class DbAdminStack extends cdk.Stack {
           ),
           'DB_PASSWORD',
         ),
-        // For scripts/db/bootstrap-marketing.sql: the owner role runs migrations,
-        // the svc role is what whatsapp-agent connects as.
         MARKETING_OWNER_DB_PASSWORD: ecs.Secret.fromSecretsManager(
           marketingOwnerSecret,
           'DB_PASSWORD',
@@ -131,7 +103,6 @@ export class DbAdminStack extends cdk.Stack {
           ),
           'DB_PASSWORD',
         ),
-        // For scripts/db/bootstrap-marketing.sql: what console-api connects as.
         MARKETING_CONSOLE_DB_PASSWORD: ecs.Secret.fromSecretsManager(
           secretsmanager.Secret.fromSecretNameV2(
             this,
@@ -140,10 +111,6 @@ export class DbAdminStack extends cdk.Stack {
           ),
           'DB_PASSWORD',
         ),
-        // For scripts/db/create-personal-role.sql: a human login (used over
-        // Tailscale) that can SET ROLE into each project's roles on demand.
-        //   aws secretsmanager create-secret --name <projectName>/db/personal \
-        //     --secret-string '{"DB_PASSWORD":"…"}'
         PERSONAL_DB_PASSWORD: ecs.Secret.fromSecretsManager(
           secretsmanager.Secret.fromSecretNameV2(
             this,
@@ -152,9 +119,8 @@ export class DbAdminStack extends cdk.Stack {
           ),
           'DB_PASSWORD',
         ),
-        // For scripts/db/create-monitor-role.sql: monitor_ro's password is read
-        // out of the SAME DSN laguna's Alloy sidecar connects with, so they can't
-        // drift. The key must exist in laguna/infra or this task fails to start.
+        // Same DSN laguna's Alloy uses, so monitor_ro's password can't drift. The key
+        // must exist in laguna/infra or this task fails to start.
         PG_MONITOR_DSN: ecs.Secret.fromSecretsManager(
           secretsmanager.Secret.fromSecretNameV2(
             this,
@@ -164,15 +130,11 @@ export class DbAdminStack extends cdk.Stack {
           'PG_MONITOR_DSN',
         ),
       },
-      // Harmless default (a connectivity check); run-sql.sh overrides this.
+      // run-sql.sh overrides this.
       command: ['psql', '-c', 'SELECT 1'],
       logging: ecs.LogDrivers.awsLogs({ logGroup, streamPrefix: 'dbadmin' }),
     });
 
-    // marketing-app migrations: the release's migrations/ baked onto the migrate
-    // CLI (marketing-migrations image, same tag as whatsapp-agent). Run with
-    // scripts/db/migrate-marketing.sh BEFORE deploying a new whatsapp-agent image —
-    // the service refuses to start below its required schema version.
     const migrateTaskDef = new ecs.FargateTaskDefinition(this, 'MarketingMigrateTaskDef', {
       cpu: 256,
       memoryLimitMiB: 512,
@@ -182,8 +144,7 @@ export class DbAdminStack extends cdk.Stack {
         ecr.marketingMigrations,
         imageTags.whatsappAgent,
       ),
-      // lib/pq reads the password from PGPASSWORD, so the URL carries none.
-      // migrate-marketing.sh overrides the trailing "up" for down/version/force.
+      // No password in the URL: lib/pq reads PGPASSWORD.
       command: [
         '-path',
         '/migrations',
@@ -198,14 +159,7 @@ export class DbAdminStack extends cdk.Stack {
       logging: ecs.LogDrivers.awsLogs({ logGroup, streamPrefix: 'migrate' }),
     });
 
-    // marketing-app agent catalog import (agent-catalog design D14): the
-    // release's catalog/ baked into the catalog-import image, same tag as
-    // whatsapp-agent. Idempotent and mandatory: run it with
-    // scripts/db/catalog-import.sh AFTER migrate-marketing.sh and BEFORE rolling
-    // -marketing/-console (first with -dry-run). Connects as the owner: the
-    // catalog tables are read-only to the app and console roles. The image's
-    // entrypoint carries -dir/-agents; the script appends flags as the command.
-    // Distroless and one-off, so no health check.
+    // Connects as the owner: catalog tables are read-only to the app and console roles.
     const catalogImportTaskDef = new ecs.FargateTaskDefinition(
       this,
       'MarketingCatalogImportTaskDef',
@@ -217,7 +171,7 @@ export class DbAdminStack extends cdk.Stack {
         imageTags.whatsappAgent,
       ),
       environment: {
-        // lib/pq/pgx read the password from PGPASSWORD, so the URL carries none.
+        // No password in the URL: lib/pq/pgx read PGPASSWORD.
         DATABASE_URL:
           `postgres://${MARKETING_OWNER_ROLE}@${database.dbInstanceEndpointAddress}:` +
           `${database.dbInstanceEndpointPort}/${MARKETING_DB}?sslmode=require`,
@@ -228,7 +182,7 @@ export class DbAdminStack extends cdk.Stack {
       logging: ecs.LogDrivers.awsLogs({ logGroup, streamPrefix: 'catalog-import' }),
     });
 
-    // Consumed by scripts/db/run-sql.sh to launch the one-off task.
+    // Consumed by scripts/db/*.sh.
     new cdk.CfnOutput(this, 'ClusterName', { value: cluster.clusterName });
     new cdk.CfnOutput(this, 'TaskDefArn', { value: taskDef.taskDefinitionArn });
     new cdk.CfnOutput(this, 'AdminSecurityGroupId', {

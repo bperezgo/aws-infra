@@ -2,9 +2,6 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { otlpForwardAlloyConfig } from '../lib/alloy-config';
 
-// The shared OTLP/HTTP forwarder used by whatsapp-agent, console-api and
-// laguna-web. Without Langfuse it is the config console-api and laguna-web run.
-
 describe('otlpForwardAlloyConfig — without Langfuse', () => {
   const cfg = otlpForwardAlloyConfig({ langfuse: false });
 

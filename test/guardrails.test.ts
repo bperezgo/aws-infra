@@ -4,9 +4,7 @@ import * as s3 from 'aws-cdk-lib/aws-s3';
 import { Annotations, Match } from 'aws-cdk-lib/assertions';
 import { Guardrails } from '../lib/aspects/guardrails';
 
-// Test the enforcement layer both ways: it must NOT false-positive on compliant
-// infra (or it would block every commit), and it MUST fire on violations (or it
-// enforces nothing).
+// Both ways: a false positive blocks every commit, a miss enforces nothing.
 function stackWith(build: (stack: cdk.Stack) => void): cdk.Stack {
   const app = new cdk.App();
   const stack = new cdk.Stack(app, 'T', {

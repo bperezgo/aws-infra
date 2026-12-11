@@ -10,10 +10,6 @@ import {
   TEST_PROJECT,
 } from './support/harness';
 
-// laguna's operations UI (Next.js), formerly on Netlify. It runs as its own
-// Fargate service behind its own Cloudflare Tunnel and reaches the backend
-// server-side, over the VPC. Its own stack so a UI deploy never rolls laguna.
-
 type ContainerDef = {
   Name: string;
   Environment?: Array<{ Name: string; Value: unknown }>;
@@ -123,8 +119,7 @@ describe('LagunaWebStack — telemetry (Alloy sidecar)', () => {
   const { template } = synthLagunaWeb();
   const secretNames = (c: ContainerDef) => (c.Secrets ?? []).map((x) => x.Name);
   const grafanaKeys = ['GRAFANA_CLOUD_OTLP_ENDPOINT', 'GRAFANA_CLOUD_OTLP_USER', 'GRAFANA_CLOUD_OTLP_TOKEN'];
-  // Server-side traces only for now: @vercel/otel in the frontend's
-  // instrumentation.ts reads the standard OTel env below.
+  // Server-side only: @vercel/otel in instrumentation.ts reads the standard OTel env.
   const attrs = () =>
     Object.fromEntries(
       String(envOf(container(template, 'app')).OTEL_RESOURCE_ATTRIBUTES ?? '')
@@ -219,9 +214,8 @@ describe('CiStack — laguna release role pushes the web image', () => {
   });
 });
 
-// The backend monorepo splits its releases by tag prefix: `cloud/v*` builds the two cloud
-// images (release-cloud.yml), `edge/v*` and `landing/v*` never touch AWS. Only cloud tags
-// may assume the push role; a bare `v*` pattern rejects them (`v*` doesn't match `cloud/...`).
+// Only `cloud/v*` release tags build AWS images (`edge/v*`, `landing/v*` never touch AWS),
+// and a bare `v*` pattern doesn't match `cloud/...`.
 describe('CiStack — laguna release role trusts cloud/v* tags only', () => {
   const { template } = synthCi();
 

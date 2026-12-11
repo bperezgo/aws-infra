@@ -6,24 +6,11 @@ import { Construct } from 'constructs';
 
 export interface MonitoringStackProps extends cdk.StackProps {
   projectName: string;
-  /**
-   * Grafana Cloud's AWS account + the external ID its CloudWatch data source
-   * shows ("Grafana Assume Role"). Set → a read-only role Grafana assumes.
-   * From -c grafanaAwsAccountId / grafanaExternalId (never committed).
-   */
+  /** Set → a read-only role Grafana Cloud's CloudWatch data source assumes. */
   grafana?: { awsAccountId: string; externalId: string };
 }
 
-/**
- * AWS-side plumbing for Grafana-first monitoring (grafana-ops-baseline). No
- * alarms live here — alert rules are defined in Grafana (observability/grafana/)
- * and read AWS signals through the CloudWatch data source.
- *
- * - ECS lifecycle log: every STOPPED task and every failed deployment in the
- *   cluster, kept 30 days. ECS itself forgets stopped tasks after ~1 hour.
- * - Grafana role (opt-in): read-only CloudWatch metrics + scoped log queries,
- *   assumable only by Grafana's account presenting our external ID.
- */
+/** No alarms here: alert rules live in Grafana (observability/grafana/). */
 export class MonitoringStack extends cdk.Stack {
   public readonly lifecycleLogGroup: logs.LogGroup;
 
@@ -32,12 +19,8 @@ export class MonitoringStack extends cdk.Stack {
 
     const { projectName } = props;
 
-    // Derived, not imported: NetworkStack names the cluster `<project>-cluster`
-    // (pinned by test/monitoring-stack.test.ts). Importing it would add a
-    // network-stack export that blocks future network changes.
+    // Derived, not imported: a network-stack export would block future network changes.
     const clusterName = `${projectName}-cluster`;
-    // Plain strings (env is always concrete here) so event patterns and policies
-    // synthesize as readable literals rather than Fn::Join expressions.
     const { region, account } = this;
     const clusterArn = `arn:aws:ecs:${region}:${account}:cluster/${clusterName}`;
     const serviceArnPrefix = `arn:aws:ecs:${region}:${account}:service/${clusterName}/`;
@@ -45,16 +28,13 @@ export class MonitoringStack extends cdk.Stack {
     const logGroupArn = `arn:aws:logs:${region}:${account}:log-group:${lifecycleGroupName}:*`;
 
     this.lifecycleLogGroup = new logs.LogGroup(this, 'EcsLifecycle', {
-      // /aws/events/ is the prefix EventBridge expects for log-group targets.
+      // EventBridge expects the /aws/events/ prefix for log-group targets.
       logGroupName: lifecycleGroupName,
       retention: logs.RetentionDays.ONE_MONTH,
-      // Logs are not a Guardrails stateful store; 30 days of events is disposable.
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
-    // Let EventBridge write to the group with a native AWS::Logs::ResourcePolicy.
-    // (targets.CloudWatchLogGroup would add a Lambda-backed custom resource + IAM
-    // role per rule just to set this same policy.)
+    // targets.CloudWatchLogGroup would add a Lambda custom resource per rule for this same policy.
     this.lifecycleLogGroup.addToResourcePolicy(
       new iam.PolicyStatement({
         principals: [
@@ -68,9 +48,6 @@ export class MonitoringStack extends cdk.Stack {
     // EventBridge wants the group ARN without the trailing ":*".
     const target: events.IRuleTarget = { bind: () => ({ arn: logGroupArn.replace(/:\*$/, '') }) };
 
-    // Task stops: carries stopCode (SpotInterruption / EssentialContainerExited /
-    // TaskFailedToStart …), stoppedReason, and each container's exitCode + reason
-    // (e.g. "OutOfMemoryError"). Grafana alerts split Spot from crashes on these.
     new events.Rule(this, 'TaskStopped', {
       description: `${projectName}: record stopped ECS tasks`,
       eventPattern: {
@@ -81,9 +58,7 @@ export class MonitoringStack extends cdk.Stack {
       targets: [target],
     });
 
-    // Deployment failures (incl. circuit-breaker rollbacks, which emit FAILED and
-    // then a new IN_PROGRESS). These events carry the SERVICE arn, not the cluster
-    // arn, in a filterable field — so filter by the cluster's service-arn prefix.
+    // Deployment events carry the service ARN, not the cluster's, so match by prefix.
     new events.Rule(this, 'DeploymentFailed', {
       description: `${projectName}: record failed ECS deployments`,
       eventPattern: {
@@ -104,8 +79,7 @@ export class MonitoringStack extends cdk.Stack {
         maxSessionDuration: cdk.Duration.hours(1),
       });
 
-      // What the CloudWatch data source calls to list and read metrics. None of
-      // these support resource-level scoping, so Resource is "*"; all are reads.
+      // None of these support resource-level scoping; all are reads.
       role.addToPolicy(
         new iam.PolicyStatement({
           sid: 'MetricsRead',
@@ -124,8 +98,6 @@ export class MonitoringStack extends cdk.Stack {
         }),
       );
 
-      // Log reads only on the ECS service groups (stdout, panics) and the
-      // lifecycle group — not every log group in the account.
       role.addToPolicy(
         new iam.PolicyStatement({
           sid: 'LogsRead',

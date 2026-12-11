@@ -16,7 +16,6 @@ export interface MarketingStackProps extends cdk.StackProps {
   namespace: servicediscovery.IPrivateDnsNamespace;
   database: rds.DatabaseInstance;
   dbSecurityGroup: ec2.ISecurityGroup;
-  /** laguna's task SG: the agent reaches its customer MCP sidecar on 8090. */
   lagunaSecurityGroup: ec2.ISecurityGroup;
   ecr: EcrStack;
   imageTags: {
@@ -26,22 +25,12 @@ export interface MarketingStackProps extends cdk.StackProps {
   };
 }
 
-/** The database and login role the marketing-app services share. */
 export const MARKETING_DB = 'marketing';
 export const MARKETING_SVC_ROLE = 'marketing_svc';
 export const MARKETING_OWNER_ROLE = 'marketing_owner';
 
-/**
- * marketing-app services. Today: the WhatsApp agent — a Go service that answers
- * customers through Claude, keeps conversations in Postgres, and receives Meta's
- * webhook through a Cloudflare Tunnel.
- *
- * A stack of its own so deploying it never touches laguna. Its schema is applied
- * by the one-off migrate task in DbAdminStack, BEFORE this stack rolls a new
- * image: the service refuses to boot on an unmigrated database.
- */
+/** The agent refuses to boot on an unmigrated DB: run DbAdminStack's migrate task first. */
 export class MarketingStack extends cdk.Stack {
-  /** The agent's task SG: ConsoleStack opens 8080 on it for its internal API. */
   public readonly agentSecurityGroup: ec2.ISecurityGroup;
 
   constructor(scope: Construct, id: string, props: MarketingStackProps) {
@@ -66,43 +55,26 @@ export class MarketingStack extends cdk.Stack {
     const desiredCount = Number(ctx('whatsappAgentDesiredCount') ?? 1);
     const tunnelEnabled = ctx('whatsappAgentTunnel') !== 'off';
     const alloyEnabled = ctx('whatsappAgentAlloy') !== 'off';
-    // On unless opted out: as an opt-in flag, one deploy that forgot it took
-    // Langfuse out of production without anything failing.
+    // Opt-out, not opt-in: a deploy that forgot an opt-in flag silently dropped Langfuse.
     const langfuseEnabled = alloyEnabled && ctx('whatsappAgentLangfuse') !== 'off';
-    // laguna's orders backend: the customer MCP sidecar in laguna's task
-    // (ServicesStack, port 8090). The agent reads its URL and sealed token from
-    // the console (a tool server, http://laguna.<namespace>:8090/mcp), so this
-    // stack only opens the port. Off: no ingress, the server shows unreachable.
+    // The MCP URL and token come from the console; this stack only opens the port.
     const ordersEnabled = ctx('whatsappAgentOrders') !== 'off';
     const lagunaMcpPort = 8090;
-    // serve refuses to start a product whose facts are stand-ins. develop is for a
-    // Meta TEST number only — it lets placeholder contact details reach whoever
-    // writes in.
+    // develop is for a Meta TEST number only: it lets placeholder facts reach customers.
     const readiness = ctx('whatsappAgentReadiness') ?? 'serve';
     if (readiness !== 'serve' && readiness !== 'develop') {
       throw new Error(`whatsappAgentReadiness must be serve|develop, got "${readiness}"`);
     }
-    // Telemetry labels (TELEMETRY_ENV, shared with console-api and laguna-web):
-    // `marketing` groups the product's services apart from laguna in Grafana.
     const telemetryEnv = TELEMETRY_ENV;
     const serviceNamespace = 'marketing';
 
-    // What the running app reads. Create once (keys must all exist or the task
-    // fails to start):
-    //   aws secretsmanager create-secret --name <projectName>/whatsapp-agent/app \
-    //     --secret-string '{"ANTHROPIC_API_KEY":"…","WHATSAPP_ACCESS_TOKEN":"…",
-    //       "WHATSAPP_VERIFY_TOKEN":"…","WHATSAPP_APP_SECRET":"…","DB_PASSWORD":"…",
-    //       "CLAUDE_MODEL":"…","CLAUDE_EFFORT":"…","STAFF_WHATSAPP_LAGUNA_ESCONDIDA":"…",
-    //       "WEBPUSH_VAPID_PRIVATE_KEY":"…","WEBPUSH_VAPID_PUBLIC_KEY":"…","WEBPUSH_SUBJECT":"…",
-    //       "CONSOLE_BASE_URL":"https://…"}'
-    // DB_PASSWORD is marketing_svc's — the db-admin task sets the role from it.
+    // Every key referenced below must exist or the task fails to start. DB_PASSWORD
+    // is marketing_svc's: the db-admin task sets the role from it.
     const appSecret = secretsmanager.Secret.fromSecretNameV2(
       this,
       'WhatsappAgentAppSecret',
       `${projectName}/whatsapp-agent/app`,
     );
-    // What the sidecars read: CF_TUNNEL_TOKEN, GRAFANA_CLOUD_OTLP_{ENDPOINT,USER,
-    // TOKEN}, and unless Langfuse is off LANGFUSE_{PUBLIC_KEY,SECRET_KEY,OTLP_ENDPOINT}.
     // Separate from laguna/infra so neither task can read the other's tunnel token.
     const infraSecret = secretsmanager.Secret.fromSecretNameV2(
       this,
@@ -124,8 +96,7 @@ export class MarketingStack extends cdk.Stack {
         : {}),
     };
 
-    // No password in the URL: pgx (and lib/pq in the migrate task) fill it from
-    // PGPASSWORD, which comes from the secret. Host/port are CDK-known, not secret.
+    // No password in the URL: pgx and lib/pq fill it from PGPASSWORD.
     const databaseUrl =
       `postgres://${MARKETING_SVC_ROLE}@${database.dbInstanceEndpointAddress}:` +
       `${database.dbInstanceEndpointPort}/${MARKETING_DB}?sslmode=require`;
@@ -152,23 +123,18 @@ export class MarketingStack extends cdk.Stack {
         : undefined,
       alloyConfig: alloyEnabled ? otlpForwardAlloyConfig({ langfuse: langfuseEnabled }) : undefined,
       alloySecrets: alloyEnabled ? alloySecrets : undefined,
-      // Distroless image: no shell or wget, so the binary probes its own /healthz
-      // (liveness — /readyz would fail on a Postgres blip and have ECS replace a
-      // task that recovers by itself). Needs whatsapp-agent >= the release that
-      // added the `healthcheck` subcommand.
+      // Distroless: the binary probes its own /healthz (not /readyz, which fails on a
+      // Postgres blip and would have ECS replace a task that recovers by itself).
       healthCheckCommand: ['/app/whatsapp-agent', 'healthcheck'],
-      // whatsapp-agent.<namespace>: console-api calls its internal API
-      // (/internal/handoffs/*) there. Safe only with the health check above —
-      // the Cloud Map instance turns healthy through it, or the deploy hangs.
-      // Meta still reaches the webhook through the tunnel.
+      // Safe only with the health check above: Cloud Map turns healthy through it,
+      // or the deploy hangs.
       cloudMap: true,
       environment: {
         PORT: '8080',
         DATABASE_URL: databaseUrl,
         ASSISTANT_READINESS: readiness,
         LOG_LEVEL: 'info',
-        // Customer message text stays in Postgres under its retention window and
-        // never reaches a telemetry backend.
+        // Customer message text never reaches a telemetry backend.
         TELEMETRY_CONTENT: 'none',
         OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT: 'false',
         OTEL_SERVICE_NAME: 'whatsapp-agent',
@@ -184,9 +150,7 @@ export class MarketingStack extends cdk.Stack {
         WHATSAPP_VERIFY_TOKEN: ecs.Secret.fromSecretsManager(appSecret, 'WHATSAPP_VERIFY_TOKEN'),
         WHATSAPP_APP_SECRET: ecs.Secret.fromSecretsManager(appSecret, 'WHATSAPP_APP_SECRET'),
         PGPASSWORD: ecs.Secret.fromSecretsManager(appSecret, 'DB_PASSWORD'),
-        // Opens the tool-server tokens and channel secrets the console seals with
-        // the public half (make secrets-keygen in marketing-app). Comma-separated
-        // while a key is being rotated out.
+        // Comma-separated while a key is being rotated out.
         SECRETS_PRIVATE_KEY: ecs.Secret.fromSecretsManager(appSecret, 'SECRETS_PRIVATE_KEY'),
         // Optional to the app (it falls back to its own model and to the public
         // contact), but once named here the keys must exist in the secret.
@@ -196,9 +160,6 @@ export class MarketingStack extends cdk.Stack {
           appSecret,
           'STAFF_WHATSAPP_LAGUNA_ESCONDIDA',
         ),
-        // Web push alerts to staff devices (marketing-app >= v0.0.10). A VAPID
-        // pair from `npx web-push generate-vapid-keys`; console-api holds the
-        // public half as CONSOLE_PUSH_PUBLIC_KEY. SUBJECT is the mailto: contact.
         WEBPUSH_VAPID_PRIVATE_KEY: ecs.Secret.fromSecretsManager(
           appSecret,
           'WEBPUSH_VAPID_PRIVATE_KEY',
@@ -208,8 +169,7 @@ export class MarketingStack extends cdk.Stack {
           'WEBPUSH_VAPID_PUBLIC_KEY',
         ),
         WEBPUSH_SUBJECT: ecs.Secret.fromSecretsManager(appSecret, 'WEBPUSH_SUBJECT'),
-        // The console's https address, which handoff notifications and device
-        // alerts link to. Not secret, but kept out of this public repo.
+        // Not secret, but kept out of this public repo.
         CONSOLE_BASE_URL: ecs.Secret.fromSecretsManager(appSecret, 'CONSOLE_BASE_URL'),
       },
     });
@@ -225,15 +185,12 @@ export class MarketingStack extends cdk.Stack {
     dbSgLocal.addIngressRule(
       agent.securityGroup,
       ec2.Port.tcp(5432),
-      // NB: SG rule descriptions reject '>' — keep it to the allowed charset.
+      // SG rule descriptions reject '>'.
       'whatsapp-agent to postgres',
     );
 
-    // laguna's events (orders, reservations, delivery) arrive at the agent's own port,
-    // by Cloud Map name. The agent's SG takes no other inbound traffic. Added on a
-    // re-imported handle so it is a STANDALONE rule, never inline on the SG: ConsoleStack
-    // adds its own 8080 rule to this SG as a standalone resource, and CloudFormation
-    // treats inline rules as authoritative, so an inline one would strip console's.
+    // Standalone rule via a re-imported handle, never inline: CloudFormation treats
+    // inline rules as authoritative and would strip ConsoleStack's 8080 rule.
     if (ctx('lagunaMarketingEvents') !== 'off') {
       const agentSgLocal = ec2.SecurityGroup.fromSecurityGroupId(
         this,
@@ -249,7 +206,6 @@ export class MarketingStack extends cdk.Stack {
     }
 
     if (ordersEnabled) {
-      // Re-imported so the rule lands in this (consuming) stack, like the DB rule.
       const lagunaSgLocal = ec2.SecurityGroup.fromSecurityGroupId(
         this,
         'LagunaSgImport',
