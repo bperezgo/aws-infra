@@ -81,6 +81,7 @@ const marketing = new MarketingStack(app, `${cfg.projectName}-marketing`, {
   database: data.database,
   dbSecurityGroup: data.dbSecurityGroup,
   lagunaSecurityGroup: services.lagunaSecurityGroup,
+  mediaBucket: data.mediaBucket,
   ecr,
   imageTags,
 });
@@ -95,6 +96,7 @@ const consoleStack = new ConsoleStack(app, `${cfg.projectName}-console`, {
   database: data.database,
   dbSecurityGroup: data.dbSecurityGroup,
   agentSecurityGroup: marketing.agentSecurityGroup,
+  mediaBucket: data.mediaBucket,
   ecr,
   imageTags,
 });

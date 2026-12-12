@@ -122,6 +122,7 @@ function marketingOn(app: cdk.App, { network, data, ecr }: ReturnType<typeof fou
     database: data.database,
     dbSecurityGroup: data.dbSecurityGroup,
     lagunaSecurityGroup: services.lagunaSecurityGroup,
+    mediaBucket: data.mediaBucket,
     ecr,
     imageTags: TEST_IMAGE_TAGS,
   });
@@ -152,6 +153,7 @@ export function synthConsole(
     database: data.database,
     dbSecurityGroup: data.dbSecurityGroup,
     agentSecurityGroup: marketing.agentSecurityGroup,
+    mediaBucket: data.mediaBucket,
     ecr,
     imageTags: TEST_IMAGE_TAGS,
   });

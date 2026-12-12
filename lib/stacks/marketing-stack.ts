@@ -1,7 +1,9 @@
 import * as cdk from 'aws-cdk-lib';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
+import * as iam from 'aws-cdk-lib/aws-iam';
 import * as rds from 'aws-cdk-lib/aws-rds';
+import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as servicediscovery from 'aws-cdk-lib/aws-servicediscovery';
 import { Construct } from 'constructs';
@@ -17,6 +19,7 @@ export interface MarketingStackProps extends cdk.StackProps {
   database: rds.DatabaseInstance;
   dbSecurityGroup: ec2.ISecurityGroup;
   lagunaSecurityGroup: ec2.ISecurityGroup;
+  mediaBucket: s3.IBucket;
   ecr: EcrStack;
   imageTags: {
     whatsappAgent: string;
@@ -44,6 +47,7 @@ export class MarketingStack extends cdk.Stack {
       database,
       dbSecurityGroup,
       lagunaSecurityGroup,
+      mediaBucket,
       ecr,
       imageTags,
     } = props;
@@ -53,6 +57,8 @@ export class MarketingStack extends cdk.Stack {
       return v === undefined ? undefined : String(v);
     };
     const desiredCount = Number(ctx('whatsappAgentDesiredCount') ?? 1);
+    // Off drops MEDIA_* env and S3 grants here and in -console; the bucket stays.
+    const staffMediaEnabled = ctx('staffMedia') !== 'off';
     const tunnelEnabled = ctx('whatsappAgentTunnel') !== 'off';
     const alloyEnabled = ctx('whatsappAgentAlloy') !== 'off';
     // Opt-out, not opt-in: a deploy that forgot an opt-in flag silently dropped Langfuse.
@@ -143,6 +149,15 @@ export class MarketingStack extends cdk.Stack {
           `service.version=${imageTags.whatsappAgent}`,
         // Unset means no telemetry at all in this app, so it follows the sidecar.
         ...(alloyEnabled ? { OTEL_EXPORTER_OTLP_ENDPOINT: 'http://127.0.0.1:4318' } : {}),
+        // MEDIA_VIDEO=off keeps ffmpeg out of this 256/512 task. Needs a release that
+        // honors it: on v0.0.29 the bucket alone turns in-task video conversion on.
+        ...(staffMediaEnabled
+          ? {
+              MEDIA_S3_BUCKET: mediaBucket.bucketName,
+              MEDIA_S3_REGION: this.region,
+              MEDIA_VIDEO: 'off',
+            }
+          : {}),
       },
       secrets: {
         ANTHROPIC_API_KEY: ecs.Secret.fromSecretsManager(appSecret, 'ANTHROPIC_API_KEY'),
@@ -216,6 +231,31 @@ export class MarketingStack extends cdk.Stack {
         agent.securityGroup,
         ec2.Port.tcp(lagunaMcpPort),
         'whatsapp-agent to laguna customer MCP',
+      );
+    }
+
+    if (staffMediaEnabled) {
+      // Explicit statements, not bucket.grant* (too broad). ListBucket turns a
+      // missing upload into 404 rather than 403.
+      const role = agent.taskDefinition.taskRole;
+      role.addToPrincipalPolicy(
+        new iam.PolicyStatement({
+          actions: ['s3:GetObject', 's3:DeleteObject'],
+          resources: [mediaBucket.arnForObjects('uploads/*')],
+        }),
+      );
+      role.addToPrincipalPolicy(
+        new iam.PolicyStatement({
+          actions: ['s3:PutObject', 's3:GetObject', 's3:DeleteObject'],
+          resources: [mediaBucket.arnForObjects('outbound/*')],
+        }),
+      );
+      role.addToPrincipalPolicy(
+        new iam.PolicyStatement({
+          actions: ['s3:ListBucket'],
+          resources: [mediaBucket.bucketArn],
+          conditions: { StringLike: { 's3:prefix': ['uploads/*', 'outbound/*'] } },
+        }),
       );
     }
   }

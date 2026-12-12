@@ -33,3 +33,21 @@ describe('IAM scope — no task role writes to every log group', () => {
     });
   }
 });
+
+describe('IAM scope — no S3 access on "*" or a whole bucket\'s objects', () => {
+  const s3Stacks = stacks.filter(([name]) => ['console', 'marketing'].includes(name));
+  for (const [name, synth] of s3Stacks) {
+    test(`${name}: no s3: action on "*" or <bucket-arn>/*`, () => {
+      for (const s of statements(synth().template)) {
+        if (!actionsOf(s).some((a) => a.startsWith('s3:'))) continue;
+        for (const r of [].concat(s.Resource)) {
+          assert.notEqual(r, '*', `${name}: ${actionsOf(s).join(',')} granted on "*"`);
+          assert.ok(
+            !JSON.stringify(r).endsWith('"/*"]]}') && !/^arn:[^:]+:s3:::[^/]+\/\*$/.test(String(r)),
+            `${name}: ${actionsOf(s).join(',')} granted on a whole bucket's objects`,
+          );
+        }
+      }
+    });
+  }
+});

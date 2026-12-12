@@ -431,3 +431,79 @@ describe('MarketingStack — laguna events into the agent', () => {
     assert.ok(!rules.some((r) => r.Properties.FromPort === 8080));
   });
 });
+
+// ListBucket makes a missing key a 404 (upload_not_found), not a 403. Videos stay
+// off until conversion runs in a Lambda, so the task is not resized.
+describe('MarketingStack — staff media (photos only)', () => {
+  const { template } = synthMarketing();
+
+  const s3Statements = (t: Template) =>
+    Object.values(t.findResources('AWS::IAM::Policy'))
+      .flatMap((p: any) => p.Properties.PolicyDocument.Statement as any[])
+      .filter((st) => ([] as string[]).concat(st.Action).some((a) => a.startsWith('s3:')));
+  const onMedia = (st: any, suffix: string) =>
+    ([] as unknown[]).concat(st.Resource).some((r) => {
+      const j = JSON.stringify(r);
+      return /MediaBucket/.test(j) && j.endsWith(`${suffix}"]]}`);
+    });
+  const allows = (sts: any[], action: string, suffix: string) =>
+    sts.some(
+      (st) =>
+        st.Effect === 'Allow' &&
+        ([] as string[]).concat(st.Action).includes(action) &&
+        onMedia(st, suffix),
+    );
+  const sts = s3Statements(template);
+
+  test('gets and deletes uploads/*', () => {
+    assert.ok(allows(sts, 's3:GetObject', '/uploads/*'));
+    assert.ok(allows(sts, 's3:DeleteObject', '/uploads/*'));
+    assert.ok(!allows(sts, 's3:PutObject', '/uploads/*'), 'only the browser writes uploads/');
+  });
+
+  test('puts, gets and deletes outbound/*', () => {
+    for (const a of ['s3:PutObject', 's3:GetObject', 's3:DeleteObject']) {
+      assert.ok(allows(sts, a, '/outbound/*'), `${a} on outbound/*`);
+    }
+  });
+
+  test('lists the bucket only for uploads/* and outbound/*', () => {
+    const list = sts.filter((st) => ([] as string[]).concat(st.Action).includes('s3:ListBucket'));
+    assert.equal(list.length, 1);
+    assert.ok(/MediaBucket/.test(JSON.stringify(list[0].Resource)));
+    assert.ok(!JSON.stringify(list[0].Resource).includes('/'), 'ListBucket is on the bucket ARN');
+    assert.deepEqual(list[0].Condition, {
+      StringLike: { 's3:prefix': ['uploads/*', 'outbound/*'] },
+    });
+  });
+
+  test('is told the bucket and region, with videos off and no converter settings', () => {
+    template.hasResourceProperties('AWS::ECS::TaskDefinition', {
+      ContainerDefinitions: Match.arrayWith([
+        Match.objectLike({
+          Name: 'app',
+          Environment: Match.arrayWith([Match.objectLike({ Name: 'MEDIA_VIDEO', Value: 'off' })]),
+        }),
+      ]),
+    });
+    const env = envOf(container(template, 'app'));
+    assert.match(literal(env.MEDIA_S3_BUCKET), /MediaBucket|<token>/);
+    assert.equal(env.MEDIA_S3_REGION, 'us-east-1');
+    assert.ok(!('MEDIA_S3_ENDPOINT' in env));
+    assert.ok(!('MEDIA_CONVERT_CONCURRENCY' in env));
+  });
+
+  test('turning photos on does not resize the task (256 CPU / 1024 MiB with sidecars)', () => {
+    template.hasResourceProperties('AWS::ECS::TaskDefinition', { Cpu: '256', Memory: '1024' });
+  });
+
+  test('staffMedia=off drops the env and every S3 grant', () => {
+    const { template: off } = synthMarketing({ staffMedia: 'off' });
+    const env = envOf(container(off, 'app'));
+    for (const k of ['MEDIA_S3_BUCKET', 'MEDIA_S3_REGION', 'MEDIA_VIDEO']) {
+      assert.ok(!(k in env), `${k} still set`);
+    }
+    assert.equal(s3Statements(off).length, 0);
+    off.hasResourceProperties('AWS::ECS::TaskDefinition', { Cpu: '256', Memory: '1024' });
+  });
+});

@@ -5,6 +5,7 @@ import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
 import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
 import { Construct } from 'constructs';
+import { CONSOLE_PUBLIC_URL } from '../console-origin';
 
 export interface DataStackProps extends cdk.StackProps {
   projectName: string;
@@ -14,6 +15,7 @@ export interface DataStackProps extends cdk.StackProps {
 export class DataStack extends cdk.Stack {
   public readonly database: rds.DatabaseInstance;
   public readonly assetsBucket: s3.Bucket;
+  public readonly mediaBucket: s3.Bucket;
   public readonly cdnDomain: string;
   public readonly dbSecurityGroup: ec2.SecurityGroup;
 
@@ -38,7 +40,7 @@ export class DataStack extends cdk.Stack {
       allowMajorVersionUpgrade: true,
       instanceType: ec2.InstanceType.of(
         ec2.InstanceClass.T4G,
-        ec2.InstanceSize.MICRO, // Free tier
+        ec2.InstanceSize.MICRO,
       ),
       vpc,
       vpcSubnets: { subnetType: ec2.SubnetType.PRIVATE_ISOLATED },
@@ -79,26 +81,52 @@ export class DataStack extends cdk.Stack {
         compress: true,
         trustedKeyGroups: [cfKeyGroup],
       },
-      priceClass: cloudfront.PriceClass.PRICE_CLASS_100, // Cheapest — US/EU
+      priceClass: cloudfront.PriceClass.PRICE_CLASS_100,
       defaultRootObject: 'index.html',
       errorResponses: [
         {
           httpStatus: 404,
           responseHttpStatus: 200,
-          responsePagePath: '/index.html', // SPA support
+          responsePagePath: '/index.html',
         },
       ],
     });
 
     this.cdnDomain = cdn.distributionDomainName;
 
-    // Outputs
+    // Grants live on the consumers' task roles (no bucket policy) so the dependency stays one-way.
+    this.mediaBucket = new s3.Bucket(this, 'MediaBucket', {
+      bucketName: `${projectName}-media-${this.account}`,
+      objectOwnership: s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      enforceSSL: true,
+      // With versions, deletes leave noncurrent copies and retention/expiry remove nothing.
+      versioned: false,
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+      // XHR uploads with progress listeners trigger a CORS preflight.
+      cors: [
+        {
+          allowedMethods: [s3.HttpMethods.POST],
+          allowedOrigins: [CONSOLE_PUBLIC_URL],
+          allowedHeaders: ['*'],
+          maxAge: 3000,
+        },
+      ],
+      // outbound/ has no rule: the app applies per-organization retention.
+      lifecycleRules: [{ id: 'expire-unsent-uploads', prefix: 'uploads/', expiration: cdk.Duration.days(1) }],
+    });
+
     new cdk.CfnOutput(this, 'DbEndpoint', {
       value: this.database.dbInstanceEndpointAddress,
     });
 
     new cdk.CfnOutput(this, 'CdnDomain', {
       value: this.cdnDomain,
+    });
+
+    new cdk.CfnOutput(this, 'MediaBucketName', {
+      value: this.mediaBucket.bucketName,
     });
   }
 }

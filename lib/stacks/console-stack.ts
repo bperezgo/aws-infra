@@ -1,11 +1,14 @@
 import * as cdk from 'aws-cdk-lib';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
+import * as iam from 'aws-cdk-lib/aws-iam';
 import * as rds from 'aws-cdk-lib/aws-rds';
+import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as servicediscovery from 'aws-cdk-lib/aws-servicediscovery';
 import { Construct } from 'constructs';
 import { otlpForwardAlloyConfig, TELEMETRY_ENV } from '../alloy-config';
+import { CONSOLE_PUBLIC_URL } from '../console-origin';
 import { EcsService } from '../constructs/ecs-service';
 import { EcrStack } from './ecr-stack';
 import { MARKETING_DB } from './marketing-stack';
@@ -18,6 +21,7 @@ export interface ConsoleStackProps extends cdk.StackProps {
   database: rds.DatabaseInstance;
   dbSecurityGroup: ec2.ISecurityGroup;
   agentSecurityGroup: ec2.ISecurityGroup;
+  mediaBucket: s3.IBucket;
   ecr: EcrStack;
   imageTags: {
     consoleApi: string;
@@ -28,8 +32,6 @@ export interface ConsoleStackProps extends cdk.StackProps {
 
 /** Holds marketing_console, the app's grant holder. */
 export const MARKETING_CONSOLE_SVC_ROLE = 'marketing_console_svc';
-// The console's public origin (its Cloudflare tunnel hostname), no path.
-const CONSOLE_PUBLIC_URL = 'https://console.encargadoai.com';
 
 /**
  * `/internal/provision` must be blocked at the Cloudflare edge (WAF rule); provision
@@ -47,6 +49,7 @@ export class ConsoleStack extends cdk.Stack {
       database,
       dbSecurityGroup,
       agentSecurityGroup,
+      mediaBucket,
       ecr,
       imageTags,
     } = props;
@@ -61,6 +64,8 @@ export class ConsoleStack extends cdk.Stack {
     // On requires CONSOLE_GOOGLE_CLIENT_{ID,SECRET} in the app secret before deploy.
     const googleEnabled = ctx('consoleGoogle') !== 'off';
     const alloyEnabled = ctx('consoleAlloy') !== 'off';
+    // Off drops MEDIA_* env and S3 grants (uploads answer 503); the bucket stays.
+    const staffMediaEnabled = ctx('staffMedia') !== 'off';
     const agentPort = 8080;
     const port = 8090;
 
@@ -128,7 +133,13 @@ export class ConsoleStack extends cdk.Stack {
           : {}),
         // The OAuth client's redirect URI must be exactly <it>/api/auth/google/callback.
         ...(googleEnabled ? { CONSOLE_PUBLIC_URL: CONSOLE_PUBLIC_URL } : {}),
-        // Unset means no telemetry at all in this app, so it follows the sidecar.
+        ...(staffMediaEnabled
+          ? {
+              MEDIA_S3_BUCKET: mediaBucket.bucketName,
+              MEDIA_S3_REGION: this.region,
+              MEDIA_VIDEO: 'off',
+            }
+          : {}),
         ...(alloyEnabled
           ? {
               OTEL_EXPORTER_OTLP_ENDPOINT: 'http://127.0.0.1:4318',
@@ -174,6 +185,31 @@ export class ConsoleStack extends cdk.Stack {
         ),
       },
     });
+
+    if (staffMediaEnabled) {
+      // Explicit statements, not bucket.grant* (too broad). ListBucket turns a missing
+      // key (removed by retention) into 404 rather than 403.
+      const role = console.taskDefinition.taskRole;
+      role.addToPrincipalPolicy(
+        new iam.PolicyStatement({
+          actions: ['s3:PutObject'],
+          resources: [mediaBucket.arnForObjects('uploads/*')],
+        }),
+      );
+      role.addToPrincipalPolicy(
+        new iam.PolicyStatement({
+          actions: ['s3:GetObject'],
+          resources: [mediaBucket.arnForObjects('outbound/*')],
+        }),
+      );
+      role.addToPrincipalPolicy(
+        new iam.PolicyStatement({
+          actions: ['s3:ListBucket'],
+          resources: [mediaBucket.bucketArn],
+          conditions: { StringLike: { 's3:prefix': ['outbound/*'] } },
+        }),
+      );
+    }
 
     const dbSgLocal = ec2.SecurityGroup.fromSecurityGroupId(
       this,

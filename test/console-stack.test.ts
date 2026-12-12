@@ -4,6 +4,7 @@ import { Match } from 'aws-cdk-lib/assertions';
 import {
   synthCi,
   synthConsole,
+  synthData,
   synthDbAdmin,
   synthEcr,
   synthMarketing,
@@ -146,6 +147,19 @@ describe('ConsoleStack — console-api service', () => {
     assert.ok(!('CONSOLE_PUBLIC_URL' in envOf(app)));
   });
 
+  test("console-api's CONSOLE_PUBLIC_URL is the media bucket's CORS origin", () => {
+    // The browser uploads staff media straight to S3 from this origin; if the two
+    // drift apart, uploads fail in the browser while the API keeps working.
+    const buckets = Object.values(
+      synthData().template.findResources('AWS::S3::Bucket', {
+        Properties: { BucketName: `${TEST_PROJECT}-media-123456789012` },
+      }),
+    ) as any[];
+    assert.equal(buckets.length, 1);
+    const origins = buckets[0].Properties.CorsConfiguration.CorsRules[0].AllowedOrigins;
+    assert.deepEqual(origins, [envOf(container(template, 'app')).CONSOLE_PUBLIC_URL]);
+  });
+
   const WOMPI_KEYS = [
     'CONSOLE_WOMPI_PUBLIC_KEY',
     'CONSOLE_WOMPI_PRIVATE_KEY',
@@ -223,6 +237,65 @@ describe('ConsoleStack — console-api service', () => {
 
   test('log group is /ecs/console-api', () => {
     template.hasResourceProperties('AWS::Logs::LogGroup', { LogGroupName: '/ecs/console-api' });
+  });
+});
+
+// The browser's presigned POST to uploads/ is checked against console-api's own
+// s3:PutObject. ListBucket makes a missing key a 404, not a 403.
+const s3Statements = (template: ReturnType<typeof synthConsole>['template']) =>
+  Object.values(template.findResources('AWS::IAM::Policy'))
+    .flatMap((p: any) => p.Properties.PolicyDocument.Statement as any[])
+    .filter((st) => ([] as string[]).concat(st.Action).some((a) => a.startsWith('s3:')));
+const onMedia = (st: any, suffix: string) =>
+  ([] as unknown[]).concat(st.Resource).some((r) => {
+    const j = JSON.stringify(r);
+    return /MediaBucket/.test(j) && j.endsWith(`${suffix}"]]}`);
+  });
+const allows = (sts: any[], action: string, suffix: string) =>
+  sts.some(
+    (st) => st.Effect === 'Allow' && [].concat(st.Action).includes(action as never) && onMedia(st, suffix),
+  );
+
+describe('ConsoleStack — staff media', () => {
+  const { template } = synthConsole();
+  const sts = s3Statements(template);
+
+  test('puts uploads/* (what the presigned POST is checked against), gets outbound/*', () => {
+    assert.ok(allows(sts, 's3:PutObject', '/uploads/*'));
+    assert.ok(allows(sts, 's3:GetObject', '/outbound/*'));
+  });
+
+  test('lists the bucket only for outbound/*', () => {
+    const list = sts.filter((st) => [].concat(st.Action).includes('s3:ListBucket' as never));
+    assert.equal(list.length, 1);
+    assert.ok(/MediaBucket/.test(JSON.stringify(list[0].Resource)));
+    assert.ok(!JSON.stringify(list[0].Resource).includes('/'), 'ListBucket is on the bucket ARN');
+    assert.deepEqual(list[0].Condition, { StringLike: { 's3:prefix': ['outbound/*'] } });
+  });
+
+  test('cannot read or delete uploads/*', () => {
+    assert.ok(!allows(sts, 's3:GetObject', '/uploads/*'));
+    assert.ok(!allows(sts, 's3:DeleteObject', '/uploads/*'));
+  });
+
+  test('is told the bucket and region, never an endpoint', () => {
+    const env = envOf(container(template, 'app'));
+    assert.match(literal(env.MEDIA_S3_BUCKET), /MediaBucket|<token>/);
+    assert.equal(env.MEDIA_S3_REGION, 'us-east-1');
+    assert.ok(!('MEDIA_S3_ENDPOINT' in env));
+  });
+
+  test('videos stay off: no conversion runs in AWS yet (staff-video-lambda)', () => {
+    assert.equal(envOf(container(template, 'app')).MEDIA_VIDEO, 'off');
+  });
+
+  test('staffMedia=off drops the env and every S3 grant', () => {
+    const { template: off } = synthConsole({ staffMedia: 'off' });
+    const env = envOf(container(off, 'app'));
+    assert.ok(!('MEDIA_S3_BUCKET' in env));
+    assert.ok(!('MEDIA_S3_REGION' in env));
+    assert.ok(!('MEDIA_VIDEO' in env));
+    assert.equal(s3Statements(off).length, 0);
   });
 });
 

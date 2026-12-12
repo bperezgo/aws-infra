@@ -109,6 +109,13 @@ the aspect is the broad net; assertions pin the details.
   and `<proj>/laguna-web/infra`** before deploying `-console` / `-web`: their Alloy
   sidecars read them, and a missing key stops the whole task at start. Escape hatches:
   `-c consoleAlloy=off` / `-c webAlloy=off` (drop sidecar, keys and OTLP env together).
+- **Staff media is photos only** (`<proj>-media-<account>` bucket in `-data`; deploy
+  `-data` before `-marketing` and `-console`). Both services get `MEDIA_VIDEO=off`: video
+  conversion (ffmpeg) must not run in the 256/512 agent task; it moves to a Lambda later.
+  **Gate:** deploy `-marketing`/`-console` with media on only once `image-tags.json` points at
+  a marketing-app release that honors `MEDIA_VIDEO` (v0.0.29 doesn't: the bucket alone would
+  turn videos on). Escape hatch: `-c staffMedia=off` drops `MEDIA_*` env and the S3 grants on
+  both services; the bucket and its files stay.
 - **New OTLP/HTTP service → reuse `observability/alloy/otlp-forward.alloy`** via
   `otlpForwardAlloyConfig()` (`lib/alloy-config.ts`); don't copy it. Comments are
   stripped at render time, so only directive edits change a task definition (and the
