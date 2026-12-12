@@ -1,8 +1,8 @@
 {
-  "laguna": "v1.2.20",
-  "lagunaWeb": "v1.2.20",
-  "whatsappAgent": "v0.0.29",
-  "consoleApi": "v0.0.29",
+  "laguna": "v1.2.21",
+  "lagunaWeb": "v1.2.21",
+  "whatsappAgent": "v0.0.30",
+  "consoleApi": "v0.0.30",
   "cloudflared": "2026.10.3",
   "alloy": "v1.18.1"
 }
