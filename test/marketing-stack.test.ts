@@ -467,13 +467,19 @@ describe('MarketingStack — staff media (photos only)', () => {
     }
   });
 
-  test('lists the bucket only for uploads/* and outbound/*', () => {
+  test('puts and gets library/* (prepares and sends library files)', () => {
+    assert.ok(allows(sts, 's3:PutObject', '/library/*'));
+    assert.ok(allows(sts, 's3:GetObject', '/library/*'));
+    assert.ok(!allows(sts, 's3:DeleteObject', '/library/*'), 'only the console deletes library/');
+  });
+
+  test('lists the bucket only for uploads/*, outbound/* and library/*', () => {
     const list = sts.filter((st) => ([] as string[]).concat(st.Action).includes('s3:ListBucket'));
     assert.equal(list.length, 1);
     assert.ok(/MediaBucket/.test(JSON.stringify(list[0].Resource)));
     assert.ok(!JSON.stringify(list[0].Resource).includes('/'), 'ListBucket is on the bucket ARN');
     assert.deepEqual(list[0].Condition, {
-      StringLike: { 's3:prefix': ['uploads/*', 'outbound/*'] },
+      StringLike: { 's3:prefix': ['uploads/*', 'outbound/*', 'library/*'] },
     });
   });
 

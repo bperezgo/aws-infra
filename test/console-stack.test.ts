@@ -265,12 +265,18 @@ describe('ConsoleStack — staff media', () => {
     assert.ok(allows(sts, 's3:GetObject', '/outbound/*'));
   });
 
-  test('lists the bucket only for outbound/*', () => {
+  test('gets and deletes library/* (the media library it serves and removes)', () => {
+    assert.ok(allows(sts, 's3:GetObject', '/library/*'));
+    assert.ok(allows(sts, 's3:DeleteObject', '/library/*'));
+    assert.ok(!allows(sts, 's3:PutObject', '/library/*'), 'only the agent writes library/');
+  });
+
+  test('lists the bucket only for outbound/* and library/*', () => {
     const list = sts.filter((st) => [].concat(st.Action).includes('s3:ListBucket' as never));
     assert.equal(list.length, 1);
     assert.ok(/MediaBucket/.test(JSON.stringify(list[0].Resource)));
     assert.ok(!JSON.stringify(list[0].Resource).includes('/'), 'ListBucket is on the bucket ARN');
-    assert.deepEqual(list[0].Condition, { StringLike: { 's3:prefix': ['outbound/*'] } });
+    assert.deepEqual(list[0].Condition, { StringLike: { 's3:prefix': ['outbound/*', 'library/*'] } });
   });
 
   test('cannot read or delete uploads/*', () => {
