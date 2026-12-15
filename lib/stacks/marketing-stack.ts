@@ -126,7 +126,7 @@ export class MarketingStack extends cdk.Stack {
           memorySize: 3008,
           ephemeralStorageSize: cdk.Size.mebibytes(1024),
           timeout: cdk.Duration.seconds(360),
-          reservedConcurrentExecutions: 2,
+          // No reserved concurrency: the account limit is 50 and Lambda keeps 50 unreserved.
           environment: {
             MEDIA_S3_BUCKET: mediaBucket.bucketName,
             MEDIA_S3_REGION: this.region,

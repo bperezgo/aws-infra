@@ -553,7 +553,7 @@ describe('MarketingStack — video converter function', () => {
       MemorySize: 3008,
       EphemeralStorage: { Size: 1024 },
       Timeout: 360,
-      ReservedConcurrentExecutions: 2,
+      ReservedConcurrentExecutions: Match.absent(),
     });
   });
 
