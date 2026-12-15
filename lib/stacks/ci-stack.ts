@@ -54,6 +54,7 @@ export class CiStack extends cdk.Stack {
         ecr.marketingMigrations.repositoryArn,
         ecr.consoleApi.repositoryArn,
         ecr.catalogImport.repositoryArn,
+        ecr.videoConverter.repositoryArn,
       ],
     });
 

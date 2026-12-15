@@ -1,6 +1,9 @@
 import * as cdk from 'aws-cdk-lib';
 import * as ecr from 'aws-cdk-lib/aws-ecr';
+import * as iam from 'aws-cdk-lib/aws-iam';
 import { Construct } from 'constructs';
+
+export const VIDEO_CONVERTER_REPO = 'video-converter';
 
 export interface EcrStackProps extends cdk.StackProps {
   projectName: string;
@@ -31,6 +34,7 @@ export class EcrStack extends cdk.Stack {
   public readonly consoleApi: ecr.Repository;
   public readonly catalogImport: ecr.Repository;
   public readonly lagunaWeb: ecr.Repository;
+  public readonly videoConverter: ecr.Repository;
 
   constructor(scope: Construct, id: string, props: EcrStackProps) {
     super(scope, id, props);
@@ -61,6 +65,27 @@ export class EcrStack extends cdk.Stack {
       repositoryName: 'laguna-web',
       ...RELEASE_REPO_PROPS,
     });
+
+    this.videoConverter = new ecr.Repository(this, 'VideoConverterRepo', {
+      repositoryName: VIDEO_CONVERTER_REPO,
+      ...RELEASE_REPO_PROPS,
+    });
+    this.videoConverter.addToResourcePolicy(
+      new iam.PolicyStatement({
+        principals: [new iam.ServicePrincipal('lambda.amazonaws.com')],
+        actions: ['ecr:BatchGetImage', 'ecr:GetDownloadUrlForLayer'],
+        conditions: {
+          StringLike: {
+            'aws:sourceArn': this.formatArn({
+              service: 'lambda',
+              resource: 'function',
+              resourceName: '*',
+              arnFormat: cdk.ArnFormat.COLON_RESOURCE_NAME,
+            }),
+          },
+        },
+      }),
+    );
 
     new cdk.CfnOutput(this, 'LagunaRepoUri', {
       value: this.laguna.repositoryUri,
