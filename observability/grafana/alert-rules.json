@@ -192,7 +192,7 @@
       "query": "filter msg in ['a staff image could not be stored', 'the provider rejected a staff image', 'a staff video was not sent', 'a library video was not prepared'] | stats count(*) as failures by bin(15m)",
       "reducer": "sum", "op": "gt", "threshold": 2,
       "noData": "OK",
-      "summary": "More than 2 staff photo or video sends, or library video preparations, failed in 15 minutes (S3 storage, the video-converter Lambda or the WhatsApp provider). Read the failure lines in /ecs/whatsapp-agent and /aws/lambda/<converter>. Agent crashes raise ops-task-crashed instead."
+      "summary": "More than 2 staff photo or video sends, or library video preparations, failed in 15 minutes (S3 storage, the video-converter Lambda or the WhatsApp provider). Read the failure lines in /ecs/whatsapp-agent and /aws/lambda/bryan-dev-video-converter. Agent crashes raise ops-task-crashed instead."
     }
   ]
 }
