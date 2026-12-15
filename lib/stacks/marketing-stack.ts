@@ -117,8 +117,10 @@ export class MarketingStack extends cdk.Stack {
       'VideoConverterRepoRef',
       VIDEO_CONVERTER_REPO,
     );
+    const videoConverterName = `${projectName}-video-converter`;
     const videoConverter = staffVideoEnabled
       ? new lambda.DockerImageFunction(this, 'VideoConverter', {
+          functionName: videoConverterName,
           code: lambda.DockerImageCode.fromEcr(videoConverterRepo, {
             tagOrDigest: imageTags.whatsappAgent,
           }),
@@ -132,6 +134,7 @@ export class MarketingStack extends cdk.Stack {
             MEDIA_S3_REGION: this.region,
           },
           logGroup: new logs.LogGroup(this, 'VideoConverterLogs', {
+            logGroupName: `/aws/lambda/${videoConverterName}`,
             retention: logs.RetentionDays.ONE_WEEK,
             removalPolicy: cdk.RemovalPolicy.DESTROY,
           }),

@@ -8,6 +8,7 @@ import {
   synthDbAdmin,
   synthEcr,
   synthMarketing,
+  TEST_PROJECT,
 } from './support/harness';
 
 type ContainerDef = {
@@ -564,6 +565,15 @@ describe('MarketingStack — video converter function', () => {
     assert.ok(fn.Properties.LoggingConfig.LogGroup);
   });
 
+  test('has a stable name and logs to its default /aws/lambda group', () => {
+    const name = `${TEST_PROJECT}-video-converter`;
+    assert.equal(fn.Properties.FunctionName, name);
+    template.hasResourceProperties('AWS::Logs::LogGroup', {
+      LogGroupName: `/aws/lambda/${name}`,
+      RetentionInDays: 7,
+    });
+  });
+
   test('is told the bucket and region', () => {
     const env = fn.Properties.Environment.Variables;
     assert.match(literal(env.MEDIA_S3_BUCKET), /MediaBucket|<token>/);
@@ -618,7 +628,7 @@ describe('MarketingStack — video converter function', () => {
   test('tells the agent to convert through it and not to turn videos off', () => {
     const env = envOf(container(template, 'app'));
     assert.equal(env.MEDIA_CONVERTER, 'lambda');
-    assert.ok(JSON.stringify(env.MEDIA_CONVERTER_FUNCTION).includes(fnId));
+    assert.deepEqual(env.MEDIA_CONVERTER_FUNCTION, { Ref: fnId });
     for (const k of ['MEDIA_VIDEO', 'MEDIA_FFMPEG', 'MEDIA_FFPROBE', 'MEDIA_CONVERT_CONCURRENCY']) {
       assert.ok(!(k in env), `${k} still set`);
     }
