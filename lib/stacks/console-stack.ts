@@ -66,6 +66,7 @@ export class ConsoleStack extends cdk.Stack {
     const alloyEnabled = ctx('consoleAlloy') !== 'off';
     // Off drops MEDIA_* env and S3 grants (uploads answer 503); the bucket stays.
     const staffMediaEnabled = ctx('staffMedia') !== 'off';
+    const staffVideoEnabled = staffMediaEnabled && ctx('staffVideo') !== 'off';
     const agentPort = 8080;
     const port = 8090;
 
@@ -137,7 +138,7 @@ export class ConsoleStack extends cdk.Stack {
           ? {
               MEDIA_S3_BUCKET: mediaBucket.bucketName,
               MEDIA_S3_REGION: this.region,
-              MEDIA_VIDEO: 'off',
+              ...(staffVideoEnabled ? {} : { MEDIA_VIDEO: 'off' }),
             }
           : {}),
         ...(alloyEnabled

@@ -360,6 +360,24 @@ describe('CiStack — marketing-app release role', () => {
   });
 });
 
+describe('CiStack — marketing push role pushes the video converter', () => {
+  test('the ECR push statement includes the video-converter repo', () => {
+    const { template } = synthCi();
+    const roleName = 'gha-marketing-ecr-push';
+    const role = Object.entries(template.findResources('AWS::IAM::Role')).find(
+      ([, r]: [string, any]) => r.Properties.RoleName === roleName,
+    );
+    assert.ok(role);
+    const policy = Object.values(template.findResources('AWS::IAM::Policy')).find((p: any) =>
+      JSON.stringify(p.Properties.Roles).includes(role[0]),
+    ) as any;
+    const push = (policy.Properties.PolicyDocument.Statement as any[]).find((st) =>
+      ([] as string[]).concat(st.Action).includes('ecr:PutImage'),
+    );
+    assert.match(JSON.stringify(push.Resource), /VideoConverterRepo/);
+  });
+});
+
 describe('DbAdminStack — marketing migrations task', () => {
   const { template } = synthDbAdmin();
 
@@ -432,13 +450,13 @@ describe('MarketingStack — laguna events into the agent', () => {
   });
 });
 
-// ListBucket makes a missing key a 404 (upload_not_found), not a 403. Videos stay
-// off until conversion runs in a Lambda, so the task is not resized.
-describe('MarketingStack — staff media (photos only)', () => {
+// ListBucket makes a missing key a 404 (upload_not_found), not a 403.
+describe('MarketingStack — staff media', () => {
   const { template } = synthMarketing();
 
   const s3Statements = (t: Template) =>
     Object.values(t.findResources('AWS::IAM::Policy'))
+      .filter((p: any) => /TaskRole/.test(JSON.stringify(p.Properties.Roles)))
       .flatMap((p: any) => p.Properties.PolicyDocument.Statement as any[])
       .filter((st) => ([] as string[]).concat(st.Action).some((a) => a.startsWith('s3:')));
   const onMedia = (st: any, suffix: string) =>
@@ -483,33 +501,151 @@ describe('MarketingStack — staff media (photos only)', () => {
     });
   });
 
-  test('is told the bucket and region, with videos off and no converter settings', () => {
-    template.hasResourceProperties('AWS::ECS::TaskDefinition', {
-      ContainerDefinitions: Match.arrayWith([
-        Match.objectLike({
-          Name: 'app',
-          Environment: Match.arrayWith([Match.objectLike({ Name: 'MEDIA_VIDEO', Value: 'off' })]),
-        }),
-      ]),
-    });
+  test('is told the bucket and region, never an endpoint', () => {
     const env = envOf(container(template, 'app'));
     assert.match(literal(env.MEDIA_S3_BUCKET), /MediaBucket|<token>/);
     assert.equal(env.MEDIA_S3_REGION, 'us-east-1');
     assert.ok(!('MEDIA_S3_ENDPOINT' in env));
-    assert.ok(!('MEDIA_CONVERT_CONCURRENCY' in env));
   });
 
-  test('turning photos on does not resize the task (256 CPU / 1024 MiB with sidecars)', () => {
+  test('turning media on does not resize the task (256 CPU / 1024 MiB with sidecars)', () => {
     template.hasResourceProperties('AWS::ECS::TaskDefinition', { Cpu: '256', Memory: '1024' });
   });
 
   test('staffMedia=off drops the env and every S3 grant', () => {
     const { template: off } = synthMarketing({ staffMedia: 'off' });
     const env = envOf(container(off, 'app'));
-    for (const k of ['MEDIA_S3_BUCKET', 'MEDIA_S3_REGION', 'MEDIA_VIDEO']) {
+    for (const k of ['MEDIA_S3_BUCKET', 'MEDIA_S3_REGION', 'MEDIA_VIDEO', 'MEDIA_CONVERTER']) {
       assert.ok(!(k in env), `${k} still set`);
     }
     assert.equal(s3Statements(off).length, 0);
     off.hasResourceProperties('AWS::ECS::TaskDefinition', { Cpu: '256', Memory: '1024' });
+  });
+});
+
+describe('MarketingStack — video converter function', () => {
+  const { template } = synthMarketing();
+  const functions = (t: Template) =>
+    Object.entries(t.findResources('AWS::Lambda::Function')) as [string, any][];
+  const [fnId, fn] = functions(template)[0];
+  const functionRole = () =>
+    Object.values(template.findResources('AWS::IAM::Policy')).filter((p: any) =>
+      JSON.stringify(p.Properties.Roles).includes(fn.Properties.Role['Fn::GetAtt'][0]),
+    ) as any[];
+  const functionStatements = () =>
+    functionRole().flatMap((p) => p.Properties.PolicyDocument.Statement as any[]);
+  const actionsOf = (st: any) => ([] as string[]).concat(st.Action);
+
+  test('is one image function on x86_64 outside the VPC', () => {
+    assert.equal(functions(template).length, 1);
+    assert.equal(fn.Properties.PackageType, 'Image');
+    assert.deepEqual(fn.Properties.Architectures, ['x86_64']);
+    assert.ok(!('VpcConfig' in fn.Properties));
+  });
+
+  test('runs the video-converter image at the whatsappAgent tag', () => {
+    const uri = JSON.stringify(fn.Properties.Code.ImageUri);
+    assert.match(uri, /\/video-converter:v0\.1\.0/);
+  });
+
+  test('is sized for one 200 MB, 3-minute video', () => {
+    template.hasResourceProperties('AWS::Lambda::Function', {
+      MemorySize: 3008,
+      EphemeralStorage: { Size: 1024 },
+      Timeout: 360,
+      ReservedConcurrentExecutions: 2,
+    });
+  });
+
+  test('keeps logs for one week', () => {
+    template.hasResourceProperties('AWS::Logs::LogGroup', {
+      RetentionInDays: 7,
+    });
+    assert.ok(fn.Properties.LoggingConfig.LogGroup);
+  });
+
+  test('is told the bucket and region', () => {
+    const env = fn.Properties.Environment.Variables;
+    assert.match(literal(env.MEDIA_S3_BUCKET), /MediaBucket|<token>/);
+    assert.equal(env.MEDIA_S3_REGION, 'us-east-1');
+  });
+
+  test('gets uploads/*, puts outbound/* and library/*, lists only uploads/*', () => {
+    const sts = functionStatements();
+    const on = (action: string, suffix: string) =>
+      sts.some(
+        (st) =>
+          actionsOf(st).includes(action) &&
+          ([] as unknown[]).concat(st.Resource).some((r) => {
+            const j = JSON.stringify(r);
+            return /MediaBucket/.test(j) && j.endsWith(`${suffix}"]]}`);
+          }),
+      );
+    assert.ok(on('s3:GetObject', '/uploads/*'));
+    assert.ok(on('s3:PutObject', '/outbound/*'));
+    assert.ok(on('s3:PutObject', '/library/*'));
+    assert.ok(!on('s3:GetObject', '/outbound/*'));
+    assert.ok(!on('s3:GetObject', '/library/*'));
+    const list = sts.filter((st) => actionsOf(st).includes('s3:ListBucket'));
+    assert.equal(list.length, 1);
+    assert.deepEqual(list[0].Condition, { StringLike: { 's3:prefix': ['uploads/*'] } });
+  });
+
+  test('cannot delete and has no s3 grant on "*" or a whole bucket', () => {
+    for (const st of functionStatements().filter((s) => actionsOf(s).some((a) => a.startsWith('s3:')))) {
+      assert.ok(!actionsOf(st).includes('s3:DeleteObject'));
+      for (const r of ([] as unknown[]).concat(st.Resource)) {
+        assert.notEqual(r, '*');
+        assert.ok(!JSON.stringify(r).endsWith('"/*"]]}'));
+      }
+    }
+  });
+
+  test('only the agent task role may invoke it, with no resource policy or URL', () => {
+    const invokes = Object.values(template.findResources('AWS::IAM::Policy')).flatMap((p: any) =>
+      (p.Properties.PolicyDocument.Statement as any[])
+        .filter((st) => actionsOf(st).includes('lambda:InvokeFunction'))
+        .map((st) => ({ policy: p, st })),
+    );
+    assert.equal(invokes.length, 1);
+    const { policy, st } = invokes[0];
+    assert.match(JSON.stringify(policy.Properties.Roles), /WhatsappAgent.*TaskRole/);
+    assert.ok(JSON.stringify(st.Resource).includes(fnId));
+    template.resourceCountIs('AWS::Lambda::Permission', 0);
+    template.resourceCountIs('AWS::Lambda::Url', 0);
+  });
+
+  test('tells the agent to convert through it and not to turn videos off', () => {
+    const env = envOf(container(template, 'app'));
+    assert.equal(env.MEDIA_CONVERTER, 'lambda');
+    assert.ok(JSON.stringify(env.MEDIA_CONVERTER_FUNCTION).includes(fnId));
+    for (const k of ['MEDIA_VIDEO', 'MEDIA_FFMPEG', 'MEDIA_FFPROBE', 'MEDIA_CONVERT_CONCURRENCY']) {
+      assert.ok(!(k in env), `${k} still set`);
+    }
+  });
+
+  test('keeps the agent task at 256 CPU / 1024 MiB', () => {
+    template.hasResourceProperties('AWS::ECS::TaskDefinition', { Cpu: '256', Memory: '1024' });
+  });
+
+  test('staffVideo=off removes the function and its grants and turns videos off', () => {
+    const { template: off } = synthMarketing({ staffVideo: 'off' });
+    off.resourceCountIs('AWS::Lambda::Function', 0);
+    const lambdaActions = Object.values(off.findResources('AWS::IAM::Policy'))
+      .flatMap((p: any) => p.Properties.PolicyDocument.Statement as any[])
+      .flatMap(actionsOf)
+      .filter((a) => a.startsWith('lambda:'));
+    assert.deepEqual(lambdaActions, []);
+    const env = envOf(container(off, 'app'));
+    assert.equal(env.MEDIA_VIDEO, 'off');
+    assert.ok(!Object.keys(env).some((k) => k.startsWith('MEDIA_CONVERTER')));
+    assert.ok('MEDIA_S3_BUCKET' in env);
+    off.hasResourceProperties('AWS::ECS::TaskDefinition', { Cpu: '256', Memory: '1024' });
+  });
+
+  test('staffMedia=off removes the function too', () => {
+    const { template: off } = synthMarketing({ staffMedia: 'off' });
+    off.resourceCountIs('AWS::Lambda::Function', 0);
+    assert.ok(!Object.keys(envOf(container(off, 'app'))).some((k) => k.startsWith('MEDIA_')));
   });
 });

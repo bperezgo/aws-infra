@@ -291,8 +291,13 @@ describe('ConsoleStack — staff media', () => {
     assert.ok(!('MEDIA_S3_ENDPOINT' in env));
   });
 
-  test('videos stay off: no conversion runs in AWS yet (staff-video-lambda)', () => {
-    assert.equal(envOf(container(template, 'app')).MEDIA_VIDEO, 'off');
+  test('videos are on: no MEDIA_VIDEO', () => {
+    assert.ok(!('MEDIA_VIDEO' in envOf(container(template, 'app'))));
+  });
+
+  test('staffVideo=off sets MEDIA_VIDEO=off', () => {
+    const { template: off } = synthConsole({ staffVideo: 'off' });
+    assert.equal(envOf(container(off, 'app')).MEDIA_VIDEO, 'off');
   });
 
   test('staffMedia=off drops the env and every S3 grant', () => {

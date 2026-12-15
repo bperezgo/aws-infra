@@ -1,7 +1,10 @@
 import * as cdk from 'aws-cdk-lib';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
+import * as awsEcr from 'aws-cdk-lib/aws-ecr';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as logs from 'aws-cdk-lib/aws-logs';
 import * as rds from 'aws-cdk-lib/aws-rds';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
@@ -9,7 +12,7 @@ import * as servicediscovery from 'aws-cdk-lib/aws-servicediscovery';
 import { Construct } from 'constructs';
 import { otlpForwardAlloyConfig, TELEMETRY_ENV } from '../alloy-config';
 import { EcsService } from '../constructs/ecs-service';
-import { EcrStack } from './ecr-stack';
+import { EcrStack, VIDEO_CONVERTER_REPO } from './ecr-stack';
 
 export interface MarketingStackProps extends cdk.StackProps {
   projectName: string;
@@ -59,6 +62,7 @@ export class MarketingStack extends cdk.Stack {
     const desiredCount = Number(ctx('whatsappAgentDesiredCount') ?? 1);
     // Off drops MEDIA_* env and S3 grants here and in -console; the bucket stays.
     const staffMediaEnabled = ctx('staffMedia') !== 'off';
+    const staffVideoEnabled = staffMediaEnabled && ctx('staffVideo') !== 'off';
     const tunnelEnabled = ctx('whatsappAgentTunnel') !== 'off';
     const alloyEnabled = ctx('whatsappAgentAlloy') !== 'off';
     // Opt-out, not opt-in: a deploy that forgot an opt-in flag silently dropped Langfuse.
@@ -106,6 +110,33 @@ export class MarketingStack extends cdk.Stack {
     const databaseUrl =
       `postgres://${MARKETING_SVC_ROLE}@${database.dbInstanceEndpointAddress}:` +
       `${database.dbInstanceEndpointPort}/${MARKETING_DB}?sslmode=require`;
+
+    // By name, so fromEcr's pull grant stays out of -ecr and no export ties -ecr to this function.
+    const videoConverterRepo = awsEcr.Repository.fromRepositoryName(
+      this,
+      'VideoConverterRepoRef',
+      VIDEO_CONVERTER_REPO,
+    );
+    const videoConverter = staffVideoEnabled
+      ? new lambda.DockerImageFunction(this, 'VideoConverter', {
+          code: lambda.DockerImageCode.fromEcr(videoConverterRepo, {
+            tagOrDigest: imageTags.whatsappAgent,
+          }),
+          architecture: lambda.Architecture.X86_64,
+          memorySize: 3008,
+          ephemeralStorageSize: cdk.Size.mebibytes(1024),
+          timeout: cdk.Duration.seconds(360),
+          reservedConcurrentExecutions: 2,
+          environment: {
+            MEDIA_S3_BUCKET: mediaBucket.bucketName,
+            MEDIA_S3_REGION: this.region,
+          },
+          logGroup: new logs.LogGroup(this, 'VideoConverterLogs', {
+            retention: logs.RetentionDays.ONE_WEEK,
+            removalPolicy: cdk.RemovalPolicy.DESTROY,
+          }),
+        })
+      : undefined;
 
     const agent = new EcsService(this, 'WhatsappAgent', {
       vpc,
@@ -155,7 +186,12 @@ export class MarketingStack extends cdk.Stack {
           ? {
               MEDIA_S3_BUCKET: mediaBucket.bucketName,
               MEDIA_S3_REGION: this.region,
-              MEDIA_VIDEO: 'off',
+              ...(videoConverter
+                ? {
+                    MEDIA_CONVERTER: 'lambda',
+                    MEDIA_CONVERTER_FUNCTION: videoConverter.functionName,
+                  }
+                : { MEDIA_VIDEO: 'off' }),
             }
           : {}),
       },
@@ -261,6 +297,32 @@ export class MarketingStack extends cdk.Stack {
           actions: ['s3:ListBucket'],
           resources: [mediaBucket.bucketArn],
           conditions: { StringLike: { 's3:prefix': ['uploads/*', 'outbound/*', 'library/*'] } },
+        }),
+      );
+    }
+
+    if (videoConverter) {
+      videoConverter.grantInvoke(agent.taskDefinition.taskRole);
+      videoConverter.addToRolePolicy(
+        new iam.PolicyStatement({
+          actions: ['s3:GetObject'],
+          resources: [mediaBucket.arnForObjects('uploads/*')],
+        }),
+      );
+      videoConverter.addToRolePolicy(
+        new iam.PolicyStatement({
+          actions: ['s3:PutObject'],
+          resources: [
+            mediaBucket.arnForObjects('outbound/*'),
+            mediaBucket.arnForObjects('library/*'),
+          ],
+        }),
+      );
+      videoConverter.addToRolePolicy(
+        new iam.PolicyStatement({
+          actions: ['s3:ListBucket'],
+          resources: [mediaBucket.bucketArn],
+          conditions: { StringLike: { 's3:prefix': ['uploads/*'] } },
         }),
       );
     }
