@@ -200,9 +200,8 @@ export class MarketingStack extends cdk.Stack {
       },
       secrets: {
         ANTHROPIC_API_KEY: ecs.Secret.fromSecretsManager(appSecret, 'ANTHROPIC_API_KEY'),
-        WHATSAPP_ACCESS_TOKEN: ecs.Secret.fromSecretsManager(appSecret, 'WHATSAPP_ACCESS_TOKEN'),
-        WHATSAPP_VERIFY_TOKEN: ecs.Secret.fromSecretsManager(appSecret, 'WHATSAPP_VERIFY_TOKEN'),
-        WHATSAPP_APP_SECRET: ecs.Secret.fromSecretsManager(appSecret, 'WHATSAPP_APP_SECRET'),
+        // Never rotate: phoneless contacts' conversation ids are hashed with it.
+        CONTACT_ID_KEY: ecs.Secret.fromSecretsManager(appSecret, 'CONTACT_ID_KEY'),
         PGPASSWORD: ecs.Secret.fromSecretsManager(appSecret, 'DB_PASSWORD'),
         // Comma-separated while a key is being rotated out.
         SECRETS_PRIVATE_KEY: ecs.Secret.fromSecretsManager(appSecret, 'SECRETS_PRIVATE_KEY'),

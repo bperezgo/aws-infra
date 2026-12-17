@@ -104,17 +104,20 @@ describe('MarketingStack — whatsapp-agent service', () => {
     assert.ok(secretNames(app).includes('PGPASSWORD'));
   });
 
-  test('model and WhatsApp credentials are secrets, never plaintext env', () => {
+  test('model key and contact id key are secrets, never plaintext env', () => {
     const app = container(template, 'app');
     const env = envOf(app);
-    for (const name of [
-      'ANTHROPIC_API_KEY',
-      'WHATSAPP_ACCESS_TOKEN',
-      'WHATSAPP_VERIFY_TOKEN',
-      'WHATSAPP_APP_SECRET',
-    ]) {
+    for (const name of ['ANTHROPIC_API_KEY', 'CONTACT_ID_KEY']) {
       assert.ok(secretNames(app).includes(name), `${name} must be a secret`);
       assert.ok(!(name in env), `${name} must not be plaintext env`);
+    }
+  });
+
+  test('WhatsApp credentials are per channel in the console, not task env', () => {
+    const app = container(template, 'app');
+    for (const name of ['WHATSAPP_ACCESS_TOKEN', 'WHATSAPP_VERIFY_TOKEN', 'WHATSAPP_APP_SECRET']) {
+      assert.ok(!secretNames(app).includes(name), `${name} must not be injected`);
+      assert.ok(!(name in envOf(app)), `${name} must not be env`);
     }
   });
 

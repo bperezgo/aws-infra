@@ -120,6 +120,12 @@ describe('ConsoleStack — console-api service', () => {
     assert.ok(!secretNames(app).includes('SECRETS_PRIVATE_KEY'));
   });
 
+  test("shows WhatsApp channels the agent's callback origin, from the app secret", () => {
+    const app = container(template, 'app');
+    assert.ok(secretNames(app).includes('WHATSAPP_WEBHOOK_BASE_URL'));
+    assert.ok(!('WHATSAPP_WEBHOOK_BASE_URL' in envOf(app)));
+  });
+
   test('offers device alerts with the VAPID public key only', () => {
     const app = container(template, 'app');
     assert.ok(secretNames(app).includes('CONSOLE_PUSH_PUBLIC_KEY'));

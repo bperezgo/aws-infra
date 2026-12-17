@@ -158,6 +158,11 @@ export class ConsoleStack extends cdk.Stack {
         ),
         // Only whatsapp-agent holds the private half: the console can't read sealed values back.
         SECRETS_PUBLIC_KEY: ecs.Secret.fromSecretsManager(appSecret, 'SECRETS_PUBLIC_KEY'),
+        // The agent's public origin; not secret, but kept out of this public repo.
+        WHATSAPP_WEBHOOK_BASE_URL: ecs.Secret.fromSecretsManager(
+          appSecret,
+          'WHATSAPP_WEBHOOK_BASE_URL',
+        ),
         // Must equal the agent's WEBPUSH_VAPID_PUBLIC_KEY.
         CONSOLE_PUSH_PUBLIC_KEY: ecs.Secret.fromSecretsManager(
           appSecret,
