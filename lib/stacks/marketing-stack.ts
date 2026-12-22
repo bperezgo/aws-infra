@@ -200,6 +200,9 @@ export class MarketingStack extends cdk.Stack {
       },
       secrets: {
         ANTHROPIC_API_KEY: ecs.Secret.fromSecretsManager(appSecret, 'ANTHROPIC_API_KEY'),
+        TRANSCRIBE_API_KEY: ecs.Secret.fromSecretsManager(appSecret, 'TRANSCRIBE_API_KEY'),
+        TRANSCRIBE_API_BASE: ecs.Secret.fromSecretsManager(appSecret, 'TRANSCRIBE_API_BASE'),
+        TRANSCRIBE_MODEL: ecs.Secret.fromSecretsManager(appSecret, 'TRANSCRIBE_MODEL'),
         // Never rotate: phoneless contacts' conversation ids are hashed with it.
         CONTACT_ID_KEY: ecs.Secret.fromSecretsManager(appSecret, 'CONTACT_ID_KEY'),
         PGPASSWORD: ecs.Secret.fromSecretsManager(appSecret, 'DB_PASSWORD'),
@@ -292,6 +295,12 @@ export class MarketingStack extends cdk.Stack {
         new iam.PolicyStatement({
           actions: ['s3:PutObject', 's3:GetObject'],
           resources: [mediaBucket.arnForObjects('library/*')],
+        }),
+      );
+      role.addToPrincipalPolicy(
+        new iam.PolicyStatement({
+          actions: ['s3:PutObject', 's3:DeleteObject'],
+          resources: [mediaBucket.arnForObjects('received/*')],
         }),
       );
       role.addToPrincipalPolicy(

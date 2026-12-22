@@ -216,9 +216,15 @@ export class ConsoleStack extends cdk.Stack {
       );
       role.addToPrincipalPolicy(
         new iam.PolicyStatement({
+          actions: ['s3:GetObject'],
+          resources: [mediaBucket.arnForObjects('received/*')],
+        }),
+      );
+      role.addToPrincipalPolicy(
+        new iam.PolicyStatement({
           actions: ['s3:ListBucket'],
           resources: [mediaBucket.bucketArn],
-          conditions: { StringLike: { 's3:prefix': ['outbound/*', 'library/*'] } },
+          conditions: { StringLike: { 's3:prefix': ['outbound/*', 'library/*', 'received/*'] } },
         }),
       );
     }

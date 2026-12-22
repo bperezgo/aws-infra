@@ -132,6 +132,15 @@ describe('MarketingStack — whatsapp-agent service', () => {
     }
   });
 
+  test('transcribes voice notes with the TRANSCRIBE_* settings from the app secret', () => {
+    const app = container(template, 'app');
+    const env = envOf(app);
+    for (const name of ['TRANSCRIBE_API_KEY', 'TRANSCRIBE_API_BASE', 'TRANSCRIBE_MODEL']) {
+      assert.ok(secretNames(app).includes(name), `${name} must be injected from the secret`);
+      assert.ok(!(name in env), `${name} must not be plaintext env`);
+    }
+  });
+
   test('opens sealed tool-server and channel secrets with the private key, a secret', () => {
     const app = container(template, 'app');
     assert.ok(secretNames(app).includes('SECRETS_PRIVATE_KEY'));
@@ -493,6 +502,12 @@ describe('MarketingStack — staff media', () => {
     assert.ok(allows(sts, 's3:PutObject', '/library/*'));
     assert.ok(allows(sts, 's3:GetObject', '/library/*'));
     assert.ok(!allows(sts, 's3:DeleteObject', '/library/*'), 'only the console deletes library/');
+  });
+
+  test('puts and deletes received/* (keeps customer files, retention removes them)', () => {
+    assert.ok(allows(sts, 's3:PutObject', '/received/*'));
+    assert.ok(allows(sts, 's3:DeleteObject', '/received/*'));
+    assert.ok(!allows(sts, 's3:GetObject', '/received/*'), 'only the console reads received/');
   });
 
   test('lists the bucket only for uploads/*, outbound/* and library/*', () => {
