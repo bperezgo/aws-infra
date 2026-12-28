@@ -185,6 +185,31 @@ describe('ConsoleStack — console-api service', () => {
     assert.ok(!('CONSOLE_WOMPI_CHECKOUT_URL' in envOf(app)));
   });
 
+  const VIDEO_R2_KEYS = [
+    'VIDEO_R2_ACCOUNT_ID',
+    'VIDEO_R2_ACCESS_KEY_ID',
+    'VIDEO_R2_SECRET_ACCESS_KEY',
+    'VIDEO_R2_BUCKET',
+  ];
+
+  test('video media in R2: all four values from the app secret, never env', () => {
+    const app = container(template, 'app');
+    for (const key of VIDEO_R2_KEYS) {
+      assert.ok(secretNames(app).includes(key), key);
+      assert.ok(!(key in envOf(app)), key);
+    }
+    assert.ok(!('VIDEO_R2_ENDPOINT' in envOf(app)));
+  });
+
+  test('videoMedia=off drops all four VIDEO_R2_* values', () => {
+    const { template: off } = synthConsole({ videoMedia: 'off' });
+    const app = container(off, 'app');
+    for (const key of VIDEO_R2_KEYS) {
+      assert.ok(!secretNames(app).includes(key), key);
+      assert.ok(!(key in envOf(app)), key);
+    }
+  });
+
   test('throttles sign-in by the client address Cloudflare reports', () => {
     // Every connection arrives from cloudflared on loopback.
     assert.equal(

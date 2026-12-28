@@ -67,6 +67,8 @@ export class ConsoleStack extends cdk.Stack {
     // Off drops MEDIA_* env and S3 grants (uploads answer 503); the bucket stays.
     const staffMediaEnabled = ctx('staffMedia') !== 'off';
     const staffVideoEnabled = staffMediaEnabled && ctx('staffVideo') !== 'off';
+    // Off drops VIDEO_R2_*: Video Studio's media answers 503 and its records keep working.
+    const videoMediaEnabled = ctx('videoMedia') !== 'off';
     const agentPort = 8080;
     const port = 8090;
 
@@ -189,6 +191,17 @@ export class ConsoleStack extends cdk.Stack {
             'CONSOLE_WOMPI_EVENTS_SECRET',
           ].map((key) => [key, ecs.Secret.fromSecretsManager(appSecret, key)]),
         ),
+        // All four or none: a partial set fails at boot.
+        ...(videoMediaEnabled
+          ? Object.fromEntries(
+              [
+                'VIDEO_R2_ACCOUNT_ID',
+                'VIDEO_R2_ACCESS_KEY_ID',
+                'VIDEO_R2_SECRET_ACCESS_KEY',
+                'VIDEO_R2_BUCKET',
+              ].map((key) => [key, ecs.Secret.fromSecretsManager(appSecret, key)]),
+            )
+          : {}),
       },
     });
 
