@@ -109,6 +109,10 @@ the aspect is the broad net; assertions pin the details.
   and `<proj>/laguna-web/infra`** before deploying `-console` / `-web`: their Alloy
   sidecars read them, and a missing key stops the whole task at start. Escape hatches:
   `-c consoleAlloy=off` / `-c webAlloy=off` (drop sidecar, keys and OTLP env together).
+- **`VIDEO_R2_{ACCOUNT_ID,ACCESS_KEY_ID,SECRET_ACCESS_KEY,BUCKET}` must exist in
+  `<proj>/console-api/app`** before deploying `-console` (Video Studio's media in Cloudflare
+  R2): a missing key stops the task at start, and a partial set fails at boot. Escape hatch:
+  `-c videoMedia=off` drops all four (media answers 503, records keep working).
 - **Staff videos are converted by the `video-converter` Lambda** (in `-marketing`; container
   image at the `whatsappAgent` tag, own `video-converter` ECR repo). Deploy `-ecr` and `-ci`
   first, and `-marketing` only for a release whose ECR already has `video-converter:<tag>`
