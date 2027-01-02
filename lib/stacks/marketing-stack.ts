@@ -70,6 +70,8 @@ export class MarketingStack extends cdk.Stack {
     // The MCP URL and token come from the console; this stack only opens the port.
     const ordersEnabled = ctx('whatsappAgentOrders') !== 'off';
     const lagunaMcpPort = 8090;
+    // Opt-in until TIKTOK_CLIENT_{KEY,SECRET} exist in both app secrets; cdk.json sets it.
+    const tiktokEnabled = ctx('tiktok') === 'on';
     // develop is for a Meta TEST number only: it lets placeholder facts reach customers.
     const readiness = ctx('whatsappAgentReadiness') ?? 'serve';
     if (readiness !== 'serve' && readiness !== 'develop') {
@@ -227,6 +229,15 @@ export class MarketingStack extends cdk.Stack {
         WEBPUSH_SUBJECT: ecs.Secret.fromSecretsManager(appSecret, 'WEBPUSH_SUBJECT'),
         // Not secret, but kept out of this public repo.
         CONSOLE_BASE_URL: ecs.Secret.fromSecretsManager(appSecret, 'CONSOLE_BASE_URL'),
+        ...(tiktokEnabled
+          ? {
+              TIKTOK_CLIENT_KEY: ecs.Secret.fromSecretsManager(appSecret, 'TIKTOK_CLIENT_KEY'),
+              TIKTOK_CLIENT_SECRET: ecs.Secret.fromSecretsManager(
+                appSecret,
+                'TIKTOK_CLIENT_SECRET',
+              ),
+            }
+          : {}),
       },
     });
 

@@ -113,6 +113,11 @@ the aspect is the broad net; assertions pin the details.
   `<proj>/console-api/app`** before deploying `-console` (Video Studio's media in Cloudflare
   R2): a missing key stops the task at start, and a partial set fails at boot. Escape hatch:
   `-c videoMedia=off` drops all four (media answers 503, records keep working).
+- **`TIKTOK_CLIENT_{KEY,SECRET}` must exist in `<proj>/whatsapp-agent/app` and
+  `<proj>/console-api/app`** (same values) before `tiktok` in `cdk.json` goes to `on`: a missing
+  key stops both tasks at start. Deploy `-marketing` before `-console`, so the agent's webhook is up
+  before an account can be connected. Then register the webhook (marketing-app,
+  `docs/tiktok-dm-channel.md`, "Ponerlo en marcha").
 - **Staff videos are converted by the `video-converter` Lambda** (in `-marketing`; container
   image at the `whatsappAgent` tag, own `video-converter` ECR repo). Deploy `-ecr` and `-ci`
   first, and `-marketing` only for a release whose ECR already has `video-converter:<tag>`

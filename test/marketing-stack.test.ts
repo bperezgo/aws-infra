@@ -71,6 +71,20 @@ describe('MarketingStack — whatsapp-agent service', () => {
     });
   });
 
+  test('TikTok is off until tiktok=on, so the agent starts without its keys', () => {
+    const app = container(template, 'app');
+    const names = [...secretNames(app), ...Object.keys(envOf(app))];
+    assert.deepEqual(names.filter((n) => n.startsWith('TIKTOK_')), []);
+  });
+
+  test('tiktok=on: key and secret from the app secret, and no API override', () => {
+    const app = container(synthMarketing({ tiktok: 'on' }).template, 'app');
+    assert.ok(secretNames(app).includes('TIKTOK_CLIENT_KEY'));
+    assert.ok(secretNames(app).includes('TIKTOK_CLIENT_SECRET'));
+    // The override is for the local fake; the agent warns at startup when it is set.
+    assert.deepEqual(Object.keys(envOf(app)).filter((n) => n.startsWith('TIKTOK_')), []);
+  });
+
   test('is registered in Cloud Map as whatsapp-agent, for console-api', () => {
     // The Cloud Map registration only turns healthy via the container health check;
     // without one every deploy hangs (CLAUDE.md).
