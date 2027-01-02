@@ -60,7 +60,7 @@ pnpm cdk deploy --all \
 
 ## Context flags
 
-Every `-c key=value` the app reads. `cdk.json` sets the first three; pass the rest
+Every `-c key=value` the app reads. `cdk.json` sets the first three and `tiktok`; pass the rest
 at deploy time (`pnpm cdk deploy -e <stack> -c key=value`). An `=off` flag removes
 the thing it names together with the secrets and env that go with it.
 
@@ -82,6 +82,7 @@ the thing it names together with the secrets and env that go with it.
 | `whatsappAgentLangfuse=off` | `marketing` | drop the Langfuse trace branch and its keys |
 | `whatsappAgentOrders=off` | `marketing` | stop opening laguna's MCP port (8090) to the agent |
 | `whatsappAgentReadiness=develop` | `marketing` | allow placeholder facts (Meta TEST number only; default `serve`) |
+| `tiktok=on` | `marketing`, `console` | TikTok messages (`off` in `cdk.json` until its keys exist in both app secrets) |
 | `consoleDesiredCount=<n>` | `console` | task count (default 1; 0 parks it) |
 | `consoleTunnel=off` | `console` | drop cloudflared and stop trusting `CF-Connecting-IP` |
 | `consoleAlloy=off` | `console` | drop console-api's Alloy sidecar, its Grafana keys and its OTLP env (no telemetry) |

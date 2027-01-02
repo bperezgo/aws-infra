@@ -69,6 +69,8 @@ export class ConsoleStack extends cdk.Stack {
     const staffVideoEnabled = staffMediaEnabled && ctx('staffVideo') !== 'off';
     // Off drops VIDEO_R2_*: Video Studio's media answers 503 and its records keep working.
     const videoMediaEnabled = ctx('videoMedia') !== 'off';
+    // Opt-in until TIKTOK_CLIENT_{KEY,SECRET} exist in both app secrets; cdk.json sets it.
+    const tiktokEnabled = ctx('tiktok') === 'on';
     const agentPort = 8080;
     const port = 8090;
 
@@ -134,8 +136,15 @@ export class ConsoleStack extends cdk.Stack {
         ...(agentApiEnabled
           ? { AGENT_INTERNAL_URL: `http://whatsapp-agent.${namespace.namespaceName}:${agentPort}` }
           : {}),
-        // The OAuth client's redirect URI must be exactly <it>/api/auth/google/callback.
-        ...(googleEnabled ? { CONSOLE_PUBLIC_URL: CONSOLE_PUBLIC_URL } : {}),
+        // Redirect URIs must be exactly <it>/api/auth/google/callback at Google and
+        // <it>/tiktok/callback/ (with the final slash) at TikTok.
+        ...(googleEnabled || tiktokEnabled ? { CONSOLE_PUBLIC_URL: CONSOLE_PUBLIC_URL } : {}),
+        ...(tiktokEnabled
+          ? {
+              TIKTOK_API_BASE: 'https://business-api.tiktok.com/open_api/v1.3',
+              TIKTOK_AUTHORIZE_URL: 'https://www.tiktok.com/v2/auth/authorize',
+            }
+          : {}),
         ...(staffMediaEnabled
           ? {
               MEDIA_S3_BUCKET: mediaBucket.bucketName,
@@ -179,6 +188,15 @@ export class ConsoleStack extends cdk.Stack {
               CONSOLE_GOOGLE_CLIENT_SECRET: ecs.Secret.fromSecretsManager(
                 appSecret,
                 'CONSOLE_GOOGLE_CLIENT_SECRET',
+              ),
+            }
+          : {}),
+        ...(tiktokEnabled
+          ? {
+              TIKTOK_CLIENT_KEY: ecs.Secret.fromSecretsManager(appSecret, 'TIKTOK_CLIENT_KEY'),
+              TIKTOK_CLIENT_SECRET: ecs.Secret.fromSecretsManager(
+                appSecret,
+                'TIKTOK_CLIENT_SECRET',
               ),
             }
           : {}),

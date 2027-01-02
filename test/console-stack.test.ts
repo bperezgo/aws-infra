@@ -166,6 +166,25 @@ describe('ConsoleStack — console-api service', () => {
     assert.deepEqual(origins, [envOf(container(template, 'app')).CONSOLE_PUBLIC_URL]);
   });
 
+  test('TikTok is off until tiktok=on, so the console boots without its keys', () => {
+    const app = container(template, 'app');
+    const names = [...secretNames(app), ...Object.keys(envOf(app))];
+    assert.deepEqual(names.filter((n) => n.startsWith('TIKTOK_')), []);
+  });
+
+  test('tiktok=on: key and secret from the app secret, addresses as env, origin kept', () => {
+    const { template: on } = synthConsole({ tiktok: 'on', consoleGoogle: 'off' });
+    const app = container(on, 'app');
+    // All four and CONSOLE_PUBLIC_URL, or console-api fails at boot.
+    for (const key of ['TIKTOK_CLIENT_KEY', 'TIKTOK_CLIENT_SECRET']) {
+      assert.ok(secretNames(app).includes(key), key);
+      assert.ok(!(key in envOf(app)), key);
+    }
+    assert.equal(envOf(app).TIKTOK_API_BASE, 'https://business-api.tiktok.com/open_api/v1.3');
+    assert.equal(envOf(app).TIKTOK_AUTHORIZE_URL, 'https://www.tiktok.com/v2/auth/authorize');
+    assert.equal(envOf(app).CONSOLE_PUBLIC_URL, 'https://console.encargadoai.com');
+  });
+
   const WOMPI_KEYS = [
     'CONSOLE_WOMPI_PUBLIC_KEY',
     'CONSOLE_WOMPI_PRIVATE_KEY',
